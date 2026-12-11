@@ -155,10 +155,10 @@ export default function App() {
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
           <form className="w-100 mt-3" onSubmit={chooseName}
-            style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
+            style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', containerType: 'inline-size' }}>
             <span />
             <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
-              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(110px, 38vw, 200px)' }}
+              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(160px, calc(100cqw - 190px), 400px)' }}
               placeholder="Choose a username" value={nameDraft}
               onChange={e => setNameDraft(e.target.value)} />
             <span className="d-flex flex-nowrap">
