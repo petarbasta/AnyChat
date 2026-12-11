@@ -1,0 +1,56 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /chats/{chatId} {
+      function expired(chat) {
+        return request.time >= chat.lastActive + duration.value(10, 'm');
+      }
+      // The write includes a brand new message
+      function addsMessage() {
+        let message = /databases/$(database)/documents/chats/$(chatId)/messages/$(request.resource.data.lastMessageId);
+        return !exists(message) && existsAfter(message);
+      }
+      function validShape() {
+        let chat = request.resource.data;
+        return chatId.size() <= 60
+          && chat.keys().hasOnly(['startedAt', 'lastActive', 'count', 'lastMessageId'])
+          && chat.keys().hasAll(['startedAt', 'lastActive', 'count', 'lastMessageId'])
+          && chat.lastMessageId is string
+          && chat.lastActive == request.time;
+      }
+      function startsFresh() {
+        let chat = request.resource.data;
+        return chat.startedAt == request.time
+          && ((chat.count == 0 && chat.lastMessageId == '') || (chat.count == 1 && addsMessage()));
+      }
+
+      allow read: if true;
+      allow create: if validShape() && startsFresh();
+      allow update: if validShape() && (
+        (expired(resource.data) && startsFresh())
+        || (!expired(resource.data)
+            && request.resource.data.startedAt == resource.data.startedAt
+            && request.resource.data.count == resource.data.count + 1
+            && addsMessage())
+      );
+
+      match /messages/{messageId} {
+        function chat() {
+          return get(/databases/$(database)/documents/chats/$(chatId)).data;
+        }
+        // Only messages from the current, unexpired run of the chat can be read
+        allow read: if !expired(chat()) && resource.data.createdAt >= chat().startedAt;
+        allow create: if request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
+          && request.resource.data.author is string
+          && request.resource.data.author.size() > 0
+          && request.resource.data.author.size() <= 20
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 500
+          && request.resource.data.createdAt == request.time
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageId == messageId
+          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastActive == request.time;
+      }
+    }
+  }
+}
