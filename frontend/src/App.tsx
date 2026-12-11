@@ -141,7 +141,7 @@ export default function App() {
 
   return (
     <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
-      <div className="d-flex flex-column align-items-center p-3" style={{ flex: '1 1 340px' }}>
+      <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {name ? (
           <div className="mt-3" style={font}>
@@ -168,12 +168,12 @@ export default function App() {
         </form>
         <h2 className="mt-4" style={font}>Live Chats</h2>
         <div className="rounded-lg w-100" style={{ ...panel, maxHeight: 320, overflowY: 'auto' }}>
-          <table className="table table-hover table-striped text-center mb-0" style={{ wordBreak: 'break-word' }}>
-            <thead style={font}><tr><th>Topic</th><th>Number of Messages</th><th>Time left</th></tr></thead>
+          <table className="table table-hover table-striped text-center mb-0">
+            <thead style={font}><tr><th>Topic</th><th>Messages</th><th>Time left</th></tr></thead>
             <tbody>
               {live.map(chat => (
                 <tr key={chat.id} onClick={() => join(chat.id)} style={{ cursor: name ? 'pointer' : 'not-allowed' }}>
-                  <td>{chat.id}</td>
+                  <td style={{ wordBreak: 'break-word' }}>{chat.id}</td>
                   <td>{chat.count}</td>
                   <td>{clock(timeLeft(chat, backend!))}</td>
                 </tr>
@@ -183,8 +183,10 @@ export default function App() {
         </div>
       </div>
 
-      <div className="d-flex flex-column p-3" style={{ flex: '1 1 420px', height: '100vh' }}>
+      <div className={`${current ? 'd-flex' : 'd-none'} d-md-flex flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
         <div className="rounded-lg d-flex flex-column flex-grow-1 p-3" style={{ ...panel, minHeight: 0 }}>
+          <button className="btn btn-sm d-md-none align-self-start mb-2" style={button} type="button"
+            onClick={() => setCurrent(null)}>&larr; Topics</button>
           <h1 className="text-center h3" style={{ ...font, wordBreak: 'break-word' }}>
             {current ? `Chatting about: ${current}` : 'Select a topic to begin chatting'}
           </h1>
@@ -204,7 +206,7 @@ export default function App() {
         </div>
         {error && <div className="alert alert-danger mt-2 mb-0">{error}</div>}
         <form className="d-flex mt-2" onSubmit={send}>
-          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80 }} maxLength={MAX_TEXT}
+          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80, fontSize: 16 }} maxLength={MAX_TEXT}
             placeholder="Send a message" value={draft} onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) {
