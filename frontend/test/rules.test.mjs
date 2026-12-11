@@ -137,6 +137,15 @@ test('the topic limit resets after 10 minutes', async () => {
   await assertSucceeds(open({ user: { topicCount: 1, topicWindowStart: serverTimestamp() } }))
 })
 
+test('topic names are limited to 40 characters', async () => {
+  await ready()
+  const long = 'a'.repeat(41)
+  const batch = writeBatch(me())
+  batch.set(doc(me(), `chats/${long}`), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '' })
+  batch.update(doc(me(), 'users/u1'), { topicCount: 1 })
+  await assertFails(batch.commit())
+})
+
 // ---- messages ----
 test('the first message can create a chat', async () => {
   await ready()

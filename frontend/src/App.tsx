@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { connect, type Backend } from './firebase'
 import {
-  ChatError, claimName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
+  ChatError, claimName, claimRandomName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
   timeLeft, toChatId, watchChats, watchMessages, type Chat, type Message,
 } from './chat'
 import logo from './logo.jpg'
@@ -31,7 +31,9 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [topic, setTopic] = useState('')
   const [name, setName] = useState('') // the username this visitor holds, once claimed
-  const [nameDraft, setNameDraft] = useState(() => localStorage.getItem('username') ?? '')
+  const [nameDraft, setNameDraft] = useState('')
+  const [editingName, setEditingName] = useState(false)
+  const [search, setSearch] = useState('')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [, setTick] = useState(0)
@@ -48,14 +50,19 @@ export default function App() {
       await ensureLimits(connected)
       setBackend(connected)
       const saved = localStorage.getItem('username')
+      let chosen = ''
       if (saved) {
         try {
           await claimName(connected, saved)
-          setName(saved)
+          chosen = saved
         } catch (e) {
-          if (e instanceof ChatError) localStorage.removeItem('username')
+          if (!(e instanceof ChatError)) throw e
         }
       }
+      // New visitors, or ones whose name was taken meanwhile, get a random name
+      if (!chosen) chosen = await claimRandomName(connected)
+      localStorage.setItem('username', chosen)
+      setName(chosen)
     }, fail)
     // Re-render every second for the countdowns
     const timer = setInterval(() => setTick(t => t + 1), 1000)
@@ -78,6 +85,8 @@ export default function App() {
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages])
 
   const live = backend ? chats.filter(chat => timeLeft(chat, backend) > 0) : []
+  const needle = search.trim().toLowerCase()
+  const shown = needle ? live.filter(chat => chat.id.toLowerCase().includes(needle)) : live
   const currentChat = live.find(chat => chat.id === current)
   const visible = currentChat ? messages : []
 
@@ -91,15 +100,16 @@ export default function App() {
       if (name && name.toLowerCase() !== wanted.toLowerCase()) await releaseName(backend, name)
       localStorage.setItem('username', wanted)
       setName(wanted)
+      setEditingName(false)
     } catch (e) {
       fail(e)
     }
   }
 
-  async function changeName() {
-    if (backend && name) await releaseName(backend, name).catch(fail)
-    localStorage.removeItem('username')
-    setName('')
+  function startChangingName() {
+    setError('')
+    setNameDraft(name)
+    setEditingName(true)
   }
 
   function join(topicName: string) {
@@ -143,21 +153,20 @@ export default function App() {
     <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
-        {name ? (
-          <div className="mt-3" style={font}>
-            Chatting as <strong style={{ color: authorColor(name) }}>{name}</strong>{' '}
-            <button className="btn btn-sm" style={button} type="button" onClick={changeName}>Change</button>
-          </div>
-        ) : (
-          <form className="w-100 text-center mt-3" onSubmit={chooseName}>
-            <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR}
-              style={{ ...font, ...panel, backgroundColor: '#FDB694' }}
-              placeholder="Choose a username to start" value={nameDraft}
+        {editingName ? (
+          <form className="d-flex flex-wrap justify-content-center align-items-center mt-3" onSubmit={chooseName}>
+            <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
+              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 200 }}
+              placeholder="Choose a username" value={nameDraft}
               onChange={e => setNameDraft(e.target.value)} />
-            <button className="btn mt-2" style={button} type="submit" disabled={!backend || !nameDraft.trim()}>
-              Use this name
-            </button>
+            <button className="btn btn-sm" style={button} type="submit" disabled={!nameDraft.trim()}>Save</button>
+            <button className="btn btn-sm" style={button} type="button" onClick={() => setEditingName(false)}>Cancel</button>
           </form>
+        ) : (
+          <div className="mt-3" style={font}>
+            {name ? <>Chatting as <strong style={{ color: authorColor(name) }}>{name}</strong>{' '}</> : 'Getting you a username... '}
+            <button className="btn btn-sm" style={button} type="button" disabled={!name} onClick={startChangingName}>Change</button>
+          </div>
         )}
         <form className="w-100 text-center mt-2" onSubmit={startTopic}>
           <input className="form-control rounded-pill text-center" style={panel} maxLength={MAX_TOPIC}
@@ -167,11 +176,13 @@ export default function App() {
             onClick={() => join(live[Math.floor(Math.random() * live.length)].id)}>Random :)</button>
         </form>
         <h2 className="mt-4" style={font}>Live Chats</h2>
+        <input className="form-control rounded-pill text-center mb-2" style={{ ...font, ...panel }} maxLength={MAX_TOPIC}
+          type="search" placeholder="Search live chats" value={search} onChange={e => setSearch(e.target.value)} />
         <div className="rounded-lg w-100" style={{ ...panel, maxHeight: 320, overflowY: 'auto' }}>
           <table className="table table-hover table-striped text-center mb-0">
             <thead style={font}><tr><th>Topic</th><th>Messages</th><th>Time left</th></tr></thead>
             <tbody>
-              {live.map(chat => (
+              {shown.map(chat => (
                 <tr key={chat.id} onClick={() => join(chat.id)} style={{ cursor: name ? 'pointer' : 'not-allowed' }}>
                   <td style={{ wordBreak: 'break-word' }}>{chat.id}</td>
                   <td>{chat.count}</td>
@@ -180,6 +191,11 @@ export default function App() {
               ))}
             </tbody>
           </table>
+          {!shown.length && (
+            <p className="text-center text-muted my-2" style={font}>
+              {live.length ? 'No chats match your search.' : 'No live chats yet. Start one!'}
+            </p>
+          )}
         </div>
       </div>
 
@@ -188,7 +204,7 @@ export default function App() {
           <button className="btn btn-sm d-md-none align-self-start mb-2" style={button} type="button"
             onClick={() => setCurrent(null)}>&larr; Topics</button>
           <h1 className="text-center h3" style={{ ...font, wordBreak: 'break-word' }}>
-            {current ? `Chatting about: ${current}` : 'Select a topic to begin chatting'}
+            {current ? `Chatting about ${current}` : 'Select a topic to begin chatting'}
           </h1>
           <hr className="w-100 mt-1" />
           <div className="flex-grow-1" style={{ ...font, minHeight: 0, overflowY: 'auto', wordBreak: 'break-word' }}>

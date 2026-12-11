@@ -6,7 +6,7 @@ import type { Backend } from './firebase'
 
 // These limits are also enforced in firestore.rules
 export const CHAT_LIFETIME_MS = 10 * 60 * 1000
-export const MAX_TOPIC = 60
+export const MAX_TOPIC = 40
 export const MAX_AUTHOR = 20
 export const MAX_TEXT = 500
 const MESSAGE_GAP_MS = 2000
@@ -31,6 +31,28 @@ export function toChatId(topic: string): string | null {
 }
 
 export const isValidName = (name: string) => /^[A-Za-z0-9_-]{1,20}$/.test(name)
+
+const ADJECTIVES = ['Brave', 'Calm', 'Clever', 'Cosmic', 'Curious', 'Eager', 'Fuzzy', 'Gentle', 'Happy', 'Jolly',
+  'Lucky', 'Mellow', 'Nimble', 'Plucky', 'Quiet', 'Rapid', 'Sleepy', 'Sunny', 'Witty', 'Zesty']
+const ANIMALS = ['Otter', 'Panda', 'Fox', 'Koala', 'Falcon', 'Gecko', 'Heron', 'Lynx', 'Moose', 'Newt',
+  'Owl', 'Quokka', 'Raven', 'Seal', 'Tiger', 'Walrus', 'Wombat', 'Yak', 'Zebra', 'Beaver']
+const pick = (items: string[]) => items[Math.floor(Math.random() * items.length)]
+
+// e.g. "BraveOtter42" (at most 16 characters)
+export const randomName = () => `${pick(ADJECTIVES)}${pick(ANIMALS)}${Math.floor(Math.random() * 100)}`
+
+// Claims a random free name, trying again if one is taken
+export async function claimRandomName(backend: Backend): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    const name = randomName()
+    try {
+      await claimName(backend, name)
+      return name
+    } catch (e) {
+      if (!(e instanceof ChatError) || attempt >= 9) throw e
+    }
+  }
+}
 
 // ---- username: one visitor per name across the whole site ----
 

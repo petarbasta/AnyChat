@@ -69,7 +69,7 @@ service cloud.firestore {
       function validShape() {
         let chat = request.resource.data;
         return signedIn()
-          && chatId.size() <= 60
+          && chatId.size() <= 40
           && chat.keys().hasOnly(['startedAt', 'lastActive', 'count', 'lastMessageId'])
           && chat.keys().hasAll(['startedAt', 'lastActive', 'count', 'lastMessageId'])
           && chat.lastMessageId is string
