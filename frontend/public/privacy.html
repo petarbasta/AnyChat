@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy | AnyChat</title>
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <style>
+      body { font-family: Courier, monospace; background: #FDB694; color: #222; margin: 0; }
+      main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; line-height: 1.5; }
+      h1, h2 { line-height: 1.2; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">&larr; Back to AnyChat</a></p>
+      <h1>Privacy</h1>
+      <p>Last updated: December 11, 2026</p>
+
+      <h2>What AnyChat is</h2>
+      <p>AnyChat is a live, anonymous chat. Anyone can open it, pick a username and talk with strangers about any topic. Don't share anything private: everything you write can be read by other people in the chat.</p>
+
+      <h2>What we store</h2>
+      <ul>
+        <li><strong>Messages</strong>, with the username that wrote them and the time. A chat stops being shown after 10 minutes without a new message, but the messages are not deleted: they stay in our database.</li>
+        <li><strong>Usernames</strong>, which are public and only held while you stay active.</li>
+        <li><strong>An anonymous ID</strong> that Firebase Authentication creates in your browser so we can enforce one username per person and limit spam. It isn't linked to your name, email or account, because there are none.</li>
+        <li><strong>Your last username and counters for the spam limits</strong> (when you last sent a message and how many topics you started recently).</li>
+      </ul>
+      <p>We don't ask for your name, email or phone number, and we don't use advertising or tracking cookies. Your browser's local storage keeps your username and the anonymous ID so the site works on your next visit.</p>
+
+      <h2>Who else handles data</h2>
+      <p>The site runs on Google Firebase (Hosting, Firestore and Authentication). Google processes technical data such as IP addresses to deliver the site and protect it from abuse, under <a href="https://firebase.google.com/support/privacy">Firebase's privacy terms</a>. Data is stored in the United States.</p>
+
+      <h2>Who it's for</h2>
+      <p>AnyChat is not meant for children under 13.</p>
+
+      <h2>Changes</h2>
+      <p>If we add things like analytics, this page will be updated first.</p>
+    </main>
+  </body>
+</html>

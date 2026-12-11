@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { connect, type Backend } from './firebase'
 import {
-  MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, sendMessage, timeLeft, toChatId,
-  watchChats, watchMessages, type Chat, type Message,
+  ChatError, claimName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
+  timeLeft, toChatId, watchChats, watchMessages, type Chat, type Message,
 } from './chat'
 import logo from './logo.jpg'
 
 const font: CSSProperties = { fontFamily: 'Courier' }
 const panel: CSSProperties = { border: '2px solid grey', backgroundColor: '#FFE4C4' }
 const button: CSSProperties = { ...font, backgroundColor: '#FF7F50', border: '2px solid grey', margin: '0 4px' }
+// A held username frees up after 10 quiet minutes, so keep refreshing it while the page is open
+const KEEP_NAME_MS = 4 * 60 * 1000
 
 // Same name, same colour
 function authorColor(author: string) {
@@ -28,19 +30,33 @@ export default function App() {
   const [current, setCurrent] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [topic, setTopic] = useState('')
-  const [username, setUsername] = useState(() => localStorage.getItem('username') ?? '')
+  const [name, setName] = useState('') // the username this visitor holds, once claimed
+  const [nameDraft, setNameDraft] = useState(() => localStorage.getItem('username') ?? '')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [, setTick] = useState(0)
   const bottom = useRef<HTMLDivElement>(null)
 
-  const fail = (e: Error) => {
+  const fail = (e: unknown) => {
     console.error(e)
-    setError('Something went wrong. Please try again in a moment.')
+    setError(e instanceof ChatError ? e.message : 'Something went wrong. Please try again in a moment.')
   }
 
+  // Connect, sign in invisibly, and take back the saved username if it's still free
   useEffect(() => {
-    connect().then(setBackend, fail)
+    connect().then(async connected => {
+      await ensureLimits(connected)
+      setBackend(connected)
+      const saved = localStorage.getItem('username')
+      if (saved) {
+        try {
+          await claimName(connected, saved)
+          setName(saved)
+        } catch (e) {
+          if (e instanceof ChatError) localStorage.removeItem('username')
+        }
+      }
+    }, fail)
     // Re-render every second for the countdowns
     const timer = setInterval(() => setTick(t => t + 1), 1000)
     return () => clearInterval(timer)
@@ -53,17 +69,37 @@ export default function App() {
     return backend && current ? watchMessages(backend, current, setMessages, fail) : undefined
   }, [backend, current])
 
+  useEffect(() => {
+    if (!backend || !name) return
+    const timer = setInterval(() => claimName(backend, name).catch(fail), KEEP_NAME_MS)
+    return () => clearInterval(timer)
+  }, [backend, name])
+
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages])
 
   const live = backend ? chats.filter(chat => timeLeft(chat, backend) > 0) : []
   const currentChat = live.find(chat => chat.id === current)
   const visible = currentChat ? messages : []
 
-  const name = username.trim()
+  async function chooseName(event: FormEvent) {
+    event.preventDefault()
+    const wanted = nameDraft.trim()
+    if (!backend || !wanted) return
+    setError('')
+    try {
+      await claimName(backend, wanted)
+      if (name && name.toLowerCase() !== wanted.toLowerCase()) await releaseName(backend, name)
+      localStorage.setItem('username', wanted)
+      setName(wanted)
+    } catch (e) {
+      fail(e)
+    }
+  }
 
-  function changeUsername(value: string) {
-    setUsername(value)
-    localStorage.setItem('username', value.trim())
+  async function changeName() {
+    if (backend && name) await releaseName(backend, name).catch(fail)
+    localStorage.removeItem('username')
+    setName('')
   }
 
   function join(topicName: string) {
@@ -75,7 +111,10 @@ export default function App() {
     }
     setError('')
     setCurrent(id)
-    openChat(backend, id).catch(fail)
+    openChat(backend, id).catch(e => {
+      setCurrent(null)
+      fail(e)
+    })
   }
 
   function startTopic(event: FormEvent) {
@@ -84,29 +123,46 @@ export default function App() {
     setTopic('')
   }
 
-  function send(event: FormEvent) {
+  async function send(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
     if (!backend || !current || !text || !name) return
     setError('')
     setDraft('')
-    sendMessage(backend, current, name, text).catch(e => {
+    try {
+      // In case the page was asleep and the name lapsed
+      await claimName(backend, name)
+      await sendMessage(backend, current, name, text)
+    } catch (e) {
       setDraft(text)
       fail(e)
-    })
+    }
   }
 
   return (
     <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
       <div className="d-flex flex-column align-items-center p-3" style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
-        <input className="form-control rounded-pill text-center mt-3" maxLength={MAX_AUTHOR}
-          style={{ ...font, ...panel, backgroundColor: '#FDB694' }}
-          placeholder="Choose a username to start" value={username} onChange={e => changeUsername(e.target.value)} />
+        {name ? (
+          <div className="mt-3" style={font}>
+            Chatting as <strong style={{ color: authorColor(name) }}>{name}</strong>{' '}
+            <button className="btn btn-sm" style={button} type="button" onClick={changeName}>Change</button>
+          </div>
+        ) : (
+          <form className="w-100 text-center mt-3" onSubmit={chooseName}>
+            <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR}
+              style={{ ...font, ...panel, backgroundColor: '#FDB694' }}
+              placeholder="Choose a username to start" value={nameDraft}
+              onChange={e => setNameDraft(e.target.value)} />
+            <button className="btn mt-2" style={button} type="submit" disabled={!backend || !nameDraft.trim()}>
+              Use this name
+            </button>
+          </form>
+        )}
         <form className="w-100 text-center mt-2" onSubmit={startTopic}>
           <input className="form-control rounded-pill text-center" style={panel} maxLength={MAX_TOPIC}
             placeholder="Pick a new topic!" value={topic} onChange={e => setTopic(e.target.value)} />
-          <button className="btn mt-2" style={button} type="submit" disabled={!name}>Talk about it</button>
+          <button className="btn mt-2" style={button} type="submit" disabled={!name || !topic.trim()}>Talk about it</button>
           <button className="btn mt-2" style={button} type="button" disabled={!live.length || !name}
             onClick={() => join(live[Math.floor(Math.random() * live.length)].id)}>Random :)</button>
         </form>
@@ -141,7 +197,10 @@ export default function App() {
             ))}
             <div ref={bottom} />
           </div>
-          <small className="text-muted text-center">Chats disappear after 10 quiet minutes. Don't share anything private.</small>
+          <small className="text-muted text-center">
+            Chats disappear after 10 quiet minutes. Don't share anything private.{' '}
+            <a href="/privacy.html">Privacy</a>
+          </small>
         </div>
         {error && <div className="alert alert-danger mt-2 mb-0">{error}</div>}
         <form className="d-flex mt-2" onSubmit={send}>

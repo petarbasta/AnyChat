@@ -1,18 +1,75 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /chats/{chatId} {
-      function expired(chat) {
-        return request.time >= chat.lastActive + duration.value(10, 'm');
+    // Everything requires the invisible anonymous sign-in the app does on load.
+    function signedIn() {
+      return request.auth != null;
+    }
+    function userDoc(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+    // 10 quiet minutes ends a chat, a name claim and a topic-creation window
+    function over(since) {
+      return request.time >= since + duration.value(10, 'm');
+    }
+
+    // Per-visitor limits: 1 message every 2 seconds, 3 new topics every 10 minutes
+    match /users/{uid} {
+      function topicStepOk(before, after) {
+        return (after.topicWindowStart == before.topicWindowStart && after.topicCount == before.topicCount)
+          || (over(before.topicWindowStart) && after.topicWindowStart == request.time && after.topicCount == 1)
+          || (!over(before.topicWindowStart) && after.topicWindowStart == before.topicWindowStart
+              && after.topicCount == before.topicCount + 1 && after.topicCount <= 3);
       }
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount'])
+        && request.resource.data.lastMessageAt == request.time
+        && request.resource.data.topicWindowStart == request.time
+        && request.resource.data.topicCount == 0;
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount'])
+        && (request.resource.data.lastMessageAt == resource.data.lastMessageAt
+            || request.resource.data.lastMessageAt == request.time)
+        && topicStepOk(resource.data, request.resource.data);
+    }
+
+    // One visitor per username across the whole site, held while they stay active
+    match /usernames/{nameId} {
+      function validClaim() {
+        let claim = request.resource.data;
+        return claim.keys().hasOnly(['uid', 'name', 'lastActive'])
+          && claim.uid == request.auth.uid
+          && claim.name is string
+          && claim.name.matches('^[A-Za-z0-9_-]{1,20}$')
+          && claim.name.lower() == nameId
+          && claim.lastActive == request.time;
+      }
+      allow read: if signedIn();
+      allow create: if signedIn() && validClaim();
+      allow update: if signedIn() && validClaim()
+        && (resource.data.uid == request.auth.uid || over(resource.data.lastActive));
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /chats/{chatId} {
       // The write includes a brand new message
       function addsMessage() {
         let message = /databases/$(database)/documents/chats/$(chatId)/messages/$(request.resource.data.lastMessageId);
         return !exists(message) && existsAfter(message);
       }
+      // The same write counts one new topic against the visitor's limit
+      function countsTopic() {
+        let before = get(userDoc(request.auth.uid)).data;
+        let after = getAfter(userDoc(request.auth.uid)).data;
+        return (over(before.topicWindowStart) && after.topicWindowStart == request.time && after.topicCount == 1)
+          || (!over(before.topicWindowStart) && after.topicWindowStart == before.topicWindowStart
+              && after.topicCount == before.topicCount + 1 && after.topicCount <= 3);
+      }
       function validShape() {
         let chat = request.resource.data;
-        return chatId.size() <= 60
+        return signedIn()
+          && chatId.size() <= 60
           && chat.keys().hasOnly(['startedAt', 'lastActive', 'count', 'lastMessageId'])
           && chat.keys().hasAll(['startedAt', 'lastActive', 'count', 'lastMessageId'])
           && chat.lastMessageId is string
@@ -21,14 +78,15 @@ service cloud.firestore {
       function startsFresh() {
         let chat = request.resource.data;
         return chat.startedAt == request.time
-          && ((chat.count == 0 && chat.lastMessageId == '') || (chat.count == 1 && addsMessage()));
+          && ((chat.count == 0 && chat.lastMessageId == '') || (chat.count == 1 && addsMessage()))
+          && countsTopic();
       }
 
-      allow read: if true;
+      allow read: if signedIn();
       allow create: if validShape() && startsFresh();
       allow update: if validShape() && (
-        (expired(resource.data) && startsFresh())
-        || (!expired(resource.data)
+        (over(resource.data.lastActive) && startsFresh())
+        || (!over(resource.data.lastActive)
             && request.resource.data.startedAt == resource.data.startedAt
             && request.resource.data.count == resource.data.count + 1
             && addsMessage())
@@ -38,16 +96,27 @@ service cloud.firestore {
         function chat() {
           return get(/databases/$(database)/documents/chats/$(chatId)).data;
         }
+        function claim() {
+          return get(/databases/$(database)/documents/usernames/$(request.resource.data.author.lower())).data;
+        }
         // Only messages from the current, unexpired run of the chat can be read
-        allow read: if !expired(chat()) && resource.data.createdAt >= chat().startedAt;
-        allow create: if request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
+        allow read: if signedIn() && !over(chat().lastActive) && resource.data.createdAt >= chat().startedAt;
+        allow create: if signedIn()
+          && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
           && request.resource.data.author is string
-          && request.resource.data.author.size() > 0
-          && request.resource.data.author.size() <= 20
+          && request.resource.data.author.matches('^[A-Za-z0-9_-]{1,20}$')
           && request.resource.data.text is string
           && request.resource.data.text.size() > 0
           && request.resource.data.text.size() <= 500
           && request.resource.data.createdAt == request.time
+          // The author must be the name this visitor currently holds
+          && claim().uid == request.auth.uid
+          && claim().name == request.resource.data.author
+          && !over(claim().lastActive)
+          // At most one message every 2 seconds
+          && request.time >= get(userDoc(request.auth.uid)).data.lastMessageAt + duration.value(2, 's')
+          && getAfter(userDoc(request.auth.uid)).data.lastMessageAt == request.time
+          // Written together with the chat update that points at this message
           && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageId == messageId
           && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastActive == request.time;
       }
