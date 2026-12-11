@@ -154,13 +154,17 @@ export default function App() {
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
-          <form className="d-flex flex-wrap justify-content-center align-items-center mt-3" onSubmit={chooseName}>
+          <form className="w-100 mt-3" onSubmit={chooseName}
+            style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center' }}>
+            <span />
             <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
-              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 200 }}
+              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(110px, 38vw, 200px)' }}
               placeholder="Choose a username" value={nameDraft}
               onChange={e => setNameDraft(e.target.value)} />
-            <button className="btn btn-sm" style={button} type="submit" disabled={!nameDraft.trim()}>Save</button>
-            <button className="btn btn-sm" style={button} type="button" onClick={() => setEditingName(false)}>Cancel</button>
+            <span className="d-flex flex-nowrap">
+              <button className="btn btn-sm" style={button} type="submit" disabled={!nameDraft.trim()}>Save</button>
+              <button className="btn btn-sm" style={button} type="button" onClick={() => setEditingName(false)}>Cancel</button>
+            </span>
           </form>
         ) : (
           <div className="mt-3" style={font}>
