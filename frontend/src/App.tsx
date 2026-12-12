@@ -151,7 +151,7 @@ export default function App() {
   }
 
   return (
-    <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
+    <div className="d-flex flex-wrap" style={{ height: '100vh', maxHeight: '100dvh', overflow: 'hidden', backgroundColor: '#FDB694' }}>
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
@@ -255,7 +255,7 @@ export default function App() {
         </div>
         {error && <div className="alert alert-danger mt-2 mb-0">{error}</div>}
         <form className="d-flex mt-2" onSubmit={send}>
-          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80, fontSize: 16 }} maxLength={MAX_TEXT}
+          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80, fontSize: 16, resize: 'none' }} maxLength={MAX_TEXT}
             placeholder="Send a message" value={draft} onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) {
