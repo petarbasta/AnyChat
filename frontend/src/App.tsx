@@ -151,7 +151,7 @@ export default function App() {
   }
 
   return (
-    <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
+    <div className="d-flex flex-wrap" style={{ height: '100vh', maxHeight: '100dvh', overflow: 'hidden', backgroundColor: '#FDB694' }}>
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
