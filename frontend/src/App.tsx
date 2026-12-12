@@ -255,7 +255,7 @@ export default function App() {
         </div>
         {error && <div className="alert alert-danger mt-2 mb-0">{error}</div>}
         <form className="d-flex mt-2" onSubmit={send}>
-          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80, fontSize: 16 }} maxLength={MAX_TEXT}
+          <textarea className="rounded-lg flex-grow-1 p-2" style={{ ...panel, height: 80, fontSize: 16, resize: 'none' }} maxLength={MAX_TEXT}
             placeholder="Send a message" value={draft} onChange={e => setDraft(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && !e.shiftKey) {
