@@ -154,22 +154,27 @@ export default function App() {
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
-          <form className="w-100 mt-3" onSubmit={chooseName}
-            style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', containerType: 'inline-size' }}>
-            <span />
+          <form className="mt-3 d-flex align-items-center justify-content-center w-100" onSubmit={chooseName}
+            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setEditingName(false) }}
+            onKeyDown={e => { if (e.key === 'Escape') setEditingName(false) }}>
             <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
-              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(160px, calc(100cqw - 190px), 400px)' }}
+              aria-label="Username" enterKeyHint="done"
+              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(160px, 60%, 320px)' }}
               placeholder="Choose a username" value={nameDraft}
+              onFocus={e => e.target.select()}
               onChange={e => setNameDraft(e.target.value)} />
-            <span className="d-flex flex-nowrap">
-              <button className="btn btn-sm" style={button} type="submit" disabled={!nameDraft.trim()}>Save</button>
-              <button className="btn btn-sm" style={button} type="button" onClick={() => setEditingName(false)}>Cancel</button>
-            </span>
+            <button className="btn btn-sm ml-1" style={button} type="submit" aria-label="Save username"
+              onMouseDown={e => e.preventDefault()} disabled={!nameDraft.trim()}>&#10003;</button>
+            <button className="btn btn-sm ml-1" style={button} type="button" aria-label="Cancel"
+              onMouseDown={e => e.preventDefault()} onClick={() => setEditingName(false)}>&#10005;</button>
           </form>
         ) : (
           <div className="mt-3" style={font}>
-            {name ? <>Chatting as <strong style={{ color: authorColor(name) }}>{name}</strong>{' '}</> : 'Getting you a username... '}
-            <button className="btn btn-sm" style={button} type="button" disabled={!name} onClick={startChangingName}>Change</button>
+            {name ? <>Chatting as{' '}
+              <button type="button" className="btn btn-link p-0 align-baseline" title="Change username" onClick={startChangingName}
+                style={{ ...font, color: authorColor(name), fontWeight: 'bold', textDecoration: 'none' }}>
+                {name} <span aria-hidden="true" style={{ fontWeight: 'normal', fontSize: '0.8em' }}>&#9998;</span>
+              </button></> : 'Getting you a username... '}
           </div>
         )}
         <form className="w-100 text-center mt-2" onSubmit={startTopic}>
