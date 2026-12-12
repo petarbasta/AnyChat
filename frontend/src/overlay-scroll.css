@@ -1,0 +1,8 @@
+/* The browser's own scrollbar is hidden; OverlayScroll draws a thumb that floats over the rows instead */
+.overlay-scroll-area { scrollbar-width: none; }
+.overlay-scroll-area::-webkit-scrollbar { display: none; }
+.overlay-scroll-thumb {
+  position: absolute; right: 4px; width: 10px; z-index: 5; box-sizing: border-box;
+  background: #FF7F50; border: 2px solid grey; border-radius: 8px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .3); transition: opacity .25s; touch-action: none;
+}

@@ -4,6 +4,7 @@ import {
   ChatError, claimName, claimRandomName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
   timeLeft, toChatId, watchChats, watchMessages, type Chat, type Message,
 } from './chat'
+import OverlayScroll from './OverlayScroll'
 import logo from './logo.jpg'
 
 const font: CSSProperties = { fontFamily: 'Courier' }
@@ -151,7 +152,7 @@ export default function App() {
 
   return (
     <div className="d-flex flex-wrap" style={{ minHeight: '100vh', backgroundColor: '#FDB694' }}>
-      <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
+      <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
           <form className="mt-3 w-100" onSubmit={chooseName}
@@ -188,16 +189,27 @@ export default function App() {
           <button className="btn mt-2" style={button} type="button" disabled={!live.length || !name}
             onClick={() => join(live[Math.floor(Math.random() * live.length)].id)}>Random :)</button>
         </form>
-        <h2 className="mt-4" style={font}>Live Chats</h2>
-        <input className="form-control rounded-pill text-center mb-2" style={{ ...font, ...panel }} maxLength={MAX_TOPIC}
-          type="search" placeholder="Search live chats" value={search} onChange={e => setSearch(e.target.value)} />
-        <div className="rounded-lg w-100" style={{ ...panel, maxHeight: 320, overflowY: 'auto' }}>
-          <table className="table table-hover table-striped text-center mb-0">
-            <thead style={font}><tr><th>Topic</th><th>Messages</th><th>Time left</th></tr></thead>
+        <h2 className="mt-4 mb-1" style={font}>Live Chats</h2>
+        <label className="d-flex align-items-center mb-0 px-2" style={{
+          ...panel, alignSelf: 'flex-end', width: '28%', borderBottom: 'none', marginBottom: -2, position: 'relative', zIndex: 6,
+          borderRadius: '12px 12px 0 0', cursor: 'text',
+        }}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="grey" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="6.5" /><path d="M15 15l6 6" />
+          </svg>
+          <input className="form-control form-control-sm border-0 bg-transparent shadow-none px-2" style={font} maxLength={MAX_TOPIC}
+            type="search" aria-label="Search live chats" placeholder="Search" value={search} onChange={e => setSearch(e.target.value)} />
+        </label>
+        <OverlayScroll style={{ ...panel, borderRadius: '16px 0 16px 16px' }}>
+          {/* Fixed column widths, so a long topic wraps instead of moving the other columns */}
+          <table className="table table-hover table-striped text-center mb-0" style={{ tableLayout: 'fixed' }}>
+            <thead style={font}><tr>{[['Topic', '46%'], ['Messages', '27%'], ['Time left', '27%']].map(([h, width]) => (
+              <th key={h} style={{ width, position: 'sticky', top: 0, zIndex: 1, whiteSpace: 'nowrap', padding: '.75rem .25rem', backgroundColor: '#FFE4C4', boxShadow: 'inset 0 -2px 0 grey' }}>{h}</th>
+            ))}</tr></thead>
             <tbody>
               {shown.map(chat => (
                 <tr key={chat.id} onClick={() => join(chat.id)} style={{ cursor: name ? 'pointer' : 'not-allowed' }}>
-                  <td style={{ wordBreak: 'break-word' }}>{chat.id}</td>
+                  <td style={{ overflowWrap: 'anywhere' }}>{chat.id}</td>
                   <td>{chat.count}</td>
                   <td>{clock(timeLeft(chat, backend!))}</td>
                 </tr>
@@ -209,15 +221,23 @@ export default function App() {
               {live.length ? 'No chats match your search.' : 'No live chats yet. Start one!'}
             </p>
           )}
-        </div>
+        </OverlayScroll>
       </div>
 
       <div className={`${current ? 'd-flex' : 'd-none'} d-md-flex flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
         <div className="rounded-lg d-flex flex-column flex-grow-1 p-3" style={{ ...panel, minHeight: 0 }}>
           <button className="btn btn-sm d-md-none align-self-start mb-2" style={button} type="button"
             onClick={() => setCurrent(null)}>&larr; Topics</button>
-          <h1 className="text-center h3" style={{ ...font, wordBreak: 'break-word' }}>
-            {current ? `Chatting about ${current}` : 'Select a topic to begin chatting'}
+          <h1 className="text-center h3" style={font} title={current ?? undefined}>
+            {current ? <>
+              <small className="d-block text-muted" style={{ fontSize: '.75rem', letterSpacing: '.12em', textTransform: 'uppercase' }}>
+                Chatting about
+              </small>
+              {/* Two lines at most; the full name shows on hover */}
+              <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>
+                {current}
+              </span>
+            </> : 'Select a topic to begin chatting'}
           </h1>
           <hr className="w-100 mt-1" />
           <div className="flex-grow-1" style={{ ...font, minHeight: 0, overflowY: 'auto', wordBreak: 'break-word' }}>

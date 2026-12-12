@@ -24,8 +24,10 @@ export async function connect(): Promise<Backend> {
   const auth = getAuth(app)
   const db = getFirestore(app)
   if (import.meta.env.DEV) {
-    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
-    connectFirestoreEmulator(db, '127.0.0.1', 8080)
+    // The emulators run on the same machine as the dev server, so a phone using that machine's address finds them too
+    const host = location.hostname === 'localhost' ? '127.0.0.1' : location.hostname
+    connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true })
+    connectFirestoreEmulator(db, host, 8080)
   }
   // Reuses the same anonymous account on later visits
   await auth.authStateReady()
