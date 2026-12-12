@@ -159,6 +159,15 @@ test('topic names are limited to 40 characters', async () => {
   await assertFails(batch.commit())
 })
 
+test('topic names must be lowercase', async () => {
+  await ready()
+  const batch = writeBatch(me())
+  batch.set(doc(me(), 'chats/Cats'), { runs: 1 })
+  batch.set(doc(me(), 'chats/Cats/runs/1'), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '' })
+  batch.update(doc(me(), 'users/u1'), { topicCount: 1 })
+  await assertFails(batch.commit())
+})
+
 test('a topic cannot be created without its first run, or with a different run number', async () => {
   await ready()
   await assertFails(setDoc(doc(me(), 'chats/cats'), { runs: 1 }))

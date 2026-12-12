@@ -71,6 +71,7 @@ service cloud.firestore {
       // A new topic starts its first run in the same write
       allow create: if signedIn()
         && chatId.size() <= 40
+        && chatId == chatId.lower()
         && request.resource.data.keys().hasOnly(['runs'])
         && request.resource.data.runs == 1
         && !exists(runPath(1)) && existsAfter(runPath(1));

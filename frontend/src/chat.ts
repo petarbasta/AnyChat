@@ -29,9 +29,10 @@ const isOver = (since: Timestamp, backend: Backend) => serverNow(backend) >= sin
 export const timeLeft = (chat: Chat, backend: Backend) =>
   chat.lastActive.toMillis() + CHAT_LIFETIME_MS - serverNow(backend)
 
-// Topics become document IDs, which can't contain "/" or take a few reserved forms
+// Topics become document IDs, which can't contain "/" or take a few reserved forms.
+// They are lowercase, so "Cats" and "cats" are the same topic.
 export function toChatId(topic: string): string | null {
-  const id = topic.trim().replace(/\//g, '-').slice(0, MAX_TOPIC).trim()
+  const id = topic.trim().toLowerCase().replace(/\//g, '-').slice(0, MAX_TOPIC).trim()
   return !id || id === '.' || id === '..' || /^__.*__$/.test(id) ? null : id
 }
 

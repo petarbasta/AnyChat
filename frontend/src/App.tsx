@@ -125,11 +125,10 @@ export default function App() {
     setEditingName(true)
   }
 
-  // A topic's first run is a new topic; every run is a new chat
+  // A topic's first run creates the topic; a later run brings an old topic back
   function noteStart(id: string, start: ChatStart) {
     if (!start.started) return
-    track('chat_started', { topic: label(id), run: start.run })
-    if (start.run === 1) track('topic_created', { topic: label(id) })
+    track(start.run === 1 ? 'topic_created' : 'topic_recreated', { topic: label(id), run: start.run })
   }
 
   function join(topicName: string) {
