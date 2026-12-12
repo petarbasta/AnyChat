@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { connect, type Backend } from './firebase'
 import {
   ChatError, claimName, claimRandomName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
-  timeLeft, toChatId, watchChats, watchMessages, type Chat, type Message,
+  timeLeft, toChatId, watchChats, watchMessages, type Chat, type ChatStart, type Message,
 } from './chat'
+import { track } from './analytics'
 import logo from './logo.jpg'
 
 const font: CSSProperties = { fontFamily: 'Courier' }
@@ -18,6 +19,9 @@ function authorColor(author: string) {
   for (const char of author) hash = (hash * 31 + char.charCodeAt(0)) % 360
   return `hsl(${hash}, 70%, 35%)`
 }
+
+// Topic names sent to analytics: lowercase and short, so the reports stay tidy
+const label = (topic: string) => topic.toLowerCase().slice(0, MAX_TOPIC)
 
 const clock = (ms: number) => {
   const seconds = Math.ceil(ms / 1000)
@@ -38,6 +42,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [, setTick] = useState(0)
   const bottom = useRef<HTMLDivElement>(null)
+  const sentOne = useRef(false) // whether this visit has sent a message yet
 
   const fail = (e: unknown) => {
     console.error(e)
@@ -84,6 +89,13 @@ export default function App() {
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages])
 
+  // Count searches once the visitor stops typing, without recording what they typed
+  useEffect(() => {
+    if (!search.trim()) return
+    const timer = setTimeout(() => track('search_used'), 1500)
+    return () => clearTimeout(timer)
+  }, [search])
+
   const live = backend ? chats.filter(chat => timeLeft(chat, backend) > 0) : []
   const needle = search.trim().toLowerCase()
   const shown = needle ? live.filter(chat => chat.id.toLowerCase().includes(needle)) : live
@@ -99,6 +111,7 @@ export default function App() {
       await claimName(backend, wanted)
       if (name && name.toLowerCase() !== wanted.toLowerCase()) await releaseName(backend, name)
       localStorage.setItem('username', wanted)
+      if (wanted !== name) track('name_changed')
       setName(wanted)
       setEditingName(false)
     } catch (e) {
@@ -112,6 +125,13 @@ export default function App() {
     setEditingName(true)
   }
 
+  // A topic's first run is a new topic; every run is a new chat
+  function noteStart(id: string, start: ChatStart) {
+    if (!start.started) return
+    track('chat_started', { topic: label(id), run: start.run })
+    if (start.run === 1) track('topic_created', { topic: label(id) })
+  }
+
   function join(topicName: string) {
     const id = toChatId(topicName)
     if (!backend || !id) return
@@ -121,7 +141,8 @@ export default function App() {
     }
     setError('')
     setCurrent(id)
-    openChat(backend, id).catch(e => {
+    track('chat_opened', { topic: label(id) })
+    openChat(backend, id).then(start => noteStart(id, start), e => {
       setCurrent(null)
       fail(e)
     })
@@ -142,7 +163,13 @@ export default function App() {
     try {
       // In case the page was asleep and the name lapsed
       await claimName(backend, name)
-      await sendMessage(backend, current, name, text)
+      const start = await sendMessage(backend, current, name, text)
+      track('message_sent', { topic: label(current) })
+      if (!sentOne.current) {
+        sentOne.current = true
+        track('first_message', { topic: label(current) })
+      }
+      noteStart(current, start)
     } catch (e) {
       setDraft(text)
       fail(e)
