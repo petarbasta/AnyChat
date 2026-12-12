@@ -154,19 +154,23 @@ export default function App() {
       <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
-          <form className="mt-3 d-flex align-items-center justify-content-center w-100" onSubmit={chooseName}
+          <form className="mt-3 w-100" onSubmit={chooseName}
+            style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', containerType: 'inline-size' }}
             onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setEditingName(false) }}
             onKeyDown={e => { if (e.key === 'Escape') setEditingName(false) }}>
+            <span />
             <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
               aria-label="Username" enterKeyHint="done"
-              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(160px, 60%, 320px)' }}
+              style={{ ...font, ...panel, backgroundColor: '#FDB694', width: 'clamp(160px, calc(100cqw - 190px), 320px)' }}
               placeholder="Choose a username" value={nameDraft}
               onFocus={e => e.target.select()}
               onChange={e => setNameDraft(e.target.value)} />
-            <button className="btn btn-sm ml-1" style={button} type="submit" aria-label="Save username"
-              onMouseDown={e => e.preventDefault()} disabled={!nameDraft.trim()}>&#10003;</button>
-            <button className="btn btn-sm ml-1" style={button} type="button" aria-label="Cancel"
-              onMouseDown={e => e.preventDefault()} onClick={() => setEditingName(false)}>&#10005;</button>
+            <span className="d-flex flex-nowrap">
+              <button className="btn btn-sm ml-1" style={button} type="submit" aria-label="Save username"
+                onMouseDown={e => e.preventDefault()} disabled={!nameDraft.trim()}>&#10003;</button>
+              <button className="btn btn-sm ml-1" style={button} type="button" aria-label="Cancel"
+                onMouseDown={e => e.preventDefault()} onClick={() => setEditingName(false)}>&#10005;</button>
+            </span>
           </form>
         ) : (
           <div className="mt-3" style={font}>
