@@ -3,6 +3,7 @@
     "rules": "firestore.rules"
   },
   "hosting": {
+    "site": "anychat-live",
     "public": "frontend/dist",
     "predeploy": "npm --prefix frontend run build"
   },
