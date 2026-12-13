@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app'
-import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth'
+import { connectAuthEmulator, getAuth, signInAnonymously, signOut } from 'firebase/auth'
 import { connectFirestoreEmulator, getFirestore, type Firestore } from 'firebase/firestore'
 
 export type Backend = {
@@ -9,6 +9,9 @@ export type Backend = {
   // Server time minus this device's time, so a wrong device clock doesn't break expiry
   clockOffset: number
 }
+
+// Errors that mean the saved sign-in can't be used again
+const GONE = ['auth/invalid-refresh-token', 'auth/user-not-found', 'auth/user-disabled', 'auth/user-token-expired']
 
 export async function connect(): Promise<Backend> {
   let config: object = { projectId: 'demo-anychat', apiKey: 'demo' }
@@ -31,6 +34,17 @@ export async function connect(): Promise<Backend> {
   }
   // Reuses the same anonymous account on later visits
   await auth.authStateReady()
-  const user = auth.currentUser ?? (await signInAnonymously(auth)).user
+  let user = auth.currentUser
+  if (user) {
+    try {
+      await user.getIdToken()
+    } catch (e) {
+      // The saved account no longer exists (always the case after the emulators restart), so start a new one
+      if (!GONE.includes((e as { code?: string }).code ?? '')) throw e
+      await signOut(auth)
+      user = null
+    }
+  }
+  user ??= (await signInAnonymously(auth)).user
   return { db, uid: user.uid, clockOffset }
 }

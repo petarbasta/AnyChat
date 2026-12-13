@@ -13,10 +13,26 @@ const panel: CSSProperties = { border: '2px solid grey', backgroundColor: '#FFE4
 const button: CSSProperties = { ...font, backgroundColor: '#FF7F50', border: '2px solid grey', margin: '0 4px' }
 // A held username frees up after 10 quiet minutes, so keep refreshing it while the page is open
 const KEEP_NAME_MS = 4 * 60 * 1000
-// Same breakpoint as Bootstrap's d-md classes that lay out the list beside the chat
-const WIDE = '(min-width: 768px)'
+// Wide enough to show the list beside the chat
+const WIDE = '(min-width: 950px)'
 
 // Same name, same colour
+// Chats this browser has posted in, by topic and run, with the newest message it has seen there.
+// Kept for an hour, well past any chat's end, so the list can mark chats with something new.
+type Seen = Record<string, { id: string, at: number }>
+const SEEN_KEY = 'seen'
+const SEEN_FOR_MS = 60 * 60 * 1000
+const runKey = (id: string, run: number) => `${id}/${run}`
+function loadSeen(): Seen {
+  try {
+    const all = JSON.parse(localStorage.getItem(SEEN_KEY) ?? '{}') as Seen
+    return Object.fromEntries(Object.entries(all).filter(([, entry]) => entry.at > Date.now() - SEEN_FOR_MS))
+  } catch {
+    return {}
+  }
+}
+const DOT_PX = 12 // outline included
+
 function authorColor(author: string) {
   let hash = 0
   for (const char of author) hash = (hash * 31 + char.charCodeAt(0)) % 360
@@ -57,6 +73,7 @@ export default function App() {
   const [chats, setChats] = useState<Chat[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [seen, setSeen] = useState(loadSeen)
   const [activeAt, setActiveAt] = useState(0) // when the open chat last had a message, 0 until known
   const [topic, setTopic] = useState('')
   const [name, setName] = useState('') // the username this visitor holds, once claimed
@@ -117,8 +134,23 @@ export default function App() {
   useEffect(() => {
     setMessages([])
     setActiveAt(0)
-    return backend && current ? watchMessages(backend, current, setMessages, setActiveAt, fail) : undefined
+    if (!backend || !current) return
+    return watchMessages(backend, current, (shown, run) => {
+      setMessages(shown)
+      if (shown.length) markSeen(runKey(current, run), shown[shown.length - 1].id, false)
+    }, setActiveAt, fail)
   }, [backend, current])
+
+  useEffect(() => localStorage.setItem(SEEN_KEY, JSON.stringify(seen)), [seen])
+  // Records the newest message seen in a run; `posted` starts tracking a run this browser just posted in
+  function markSeen(key: string, id: string, posted: boolean) {
+    setSeen(all => (posted || key in all) && all[key]?.id !== id ? { ...all, [key]: { id, at: Date.now() } } : all)
+  }
+  // Something new in a chat this browser posted in, since it last had the chat open
+  const isUnread = (chat: Chat) => {
+    const entry = seen[runKey(chat.id, chat.run)]
+    return !!entry && chat.id !== current && chat.lastMessageId !== entry.id
+  }
 
   // Claiming the name again keeps it held; remember when so a send doesn't have to
   const lastClaim = useRef(0)
@@ -211,6 +243,7 @@ export default function App() {
       // Only if the page was asleep long enough that the name could have lapsed
       if (Date.now() - lastClaim.current > KEEP_NAME_MS) await holdName(name)
       const start = await sendMessage(backend, current, name, text)
+      markSeen(runKey(current, start.run), start.messageId, true)
       track('message_sent', { topic: label(current) })
       if (!sentOne.current) {
         sentOne.current = true
@@ -225,7 +258,7 @@ export default function App() {
 
   return (
     <div className="d-flex flex-wrap" style={{ height: '100vh', maxHeight: '100dvh', overflow: 'hidden', backgroundColor: '#FDB694' }}>
-      <div className={`${current ? 'd-none' : 'd-flex'} d-md-flex flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
+      <div className={`${wide || !current ? 'd-flex' : 'd-none'} flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
           <form className="mt-3 w-100" onSubmit={chooseName}
@@ -264,7 +297,7 @@ export default function App() {
         </form>
         <h2 className="mt-4 mb-1" style={font}>Live Chats</h2>
         <label className="d-flex align-items-center mb-0 px-2" style={{
-          ...panel, alignSelf: 'flex-end', width: '28%', borderBottom: 'none', marginBottom: -2, position: 'relative', zIndex: 6,
+          ...panel, alignSelf: 'flex-end', width: 'max(28%, 7rem)', borderBottom: 'none', marginBottom: -2, position: 'relative', zIndex: 6,
           borderRadius: '12px 12px 0 0', cursor: 'text',
         }}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="grey" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
@@ -276,14 +309,18 @@ export default function App() {
         <OverlayScroll style={{ ...panel, borderRadius: '16px 0 16px 16px' }}>
           {/* Fixed column widths, so a long topic wraps instead of moving the other columns */}
           <table className="table table-hover table-striped text-center mb-0" style={{ tableLayout: 'fixed' }}>
-            <thead style={font}><tr>{[['Topic', '46%'], ['Messages', '27%'], ['Time left', '27%']].map(([h, width]) => (
+            <thead style={font}><tr>{[['', '8%'], ['Topic', '57%'], ['Time left', '35%']].map(([h, width]) => (
               <th key={h} style={{ width, position: 'sticky', top: 0, zIndex: 1, whiteSpace: 'nowrap', padding: '.75rem .25rem', backgroundColor: '#FFE4C4', boxShadow: 'inset 0 -2px 0 grey' }}>{h}</th>
             ))}</tr></thead>
             <tbody>
               {shown.map(chat => (
                 <tr key={chat.id} onClick={() => join(chat.id)} style={{ cursor: name ? 'pointer' : 'not-allowed' }}>
+                  <td className="px-0">
+                    {isUnread(chat) && <span role="img" aria-label="New messages" title="New messages" style={{
+                      display: 'inline-block', width: DOT_PX, height: DOT_PX, borderRadius: '50%', backgroundColor: '#FF7F50', border: '1.5px solid #993C1D', verticalAlign: 'middle',
+                    }} />}
+                  </td>
                   <td style={{ overflowWrap: 'anywhere' }}>{chat.id}</td>
-                  <td>{chat.count}</td>
                   <td>{clock(timeLeft(chat, backend!))}</td>
                 </tr>
               ))}
@@ -297,14 +334,16 @@ export default function App() {
         </OverlayScroll>
       </div>
 
-      <div className={`${current ? 'd-flex' : 'd-none'} d-md-flex flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
+      <div className={`${wide || current ? 'd-flex' : 'd-none'} flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
         <div className="rounded-lg d-flex flex-column flex-grow-1 p-3" style={{ ...panel, minHeight: 0 }}>
           {/* On a phone the timer shares the back button's row; on desktop it sits level with the title */}
-          <div className="d-flex align-items-center d-md-none mb-2">
-            <button className="btn btn-sm" style={button} type="button"
-              onClick={() => setCurrent(null)}>&larr; Topics</button>
-            {!wide && openLeft > 0 && <ChatTimer ms={openLeft} className="ml-auto" />}
-          </div>
+          {!wide && (
+            <div className="d-flex align-items-center mb-2">
+              <button className="btn btn-sm" style={button} type="button"
+                onClick={() => setCurrent(null)}>&larr; Topics</button>
+              {openLeft > 0 && <ChatTimer ms={openLeft} className="ml-auto" />}
+            </div>
+          )}
           <div className="mb-2" style={{ position: 'relative' }}>
             {wide && openLeft > 0 && (
               <ChatTimer ms={openLeft} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)' }} />

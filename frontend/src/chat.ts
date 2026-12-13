@@ -18,7 +18,7 @@ export class ChatError extends Error {}
 
 // One run of a topic. Data lives at chats/{topic}/runs/{run}/messages/{id}, and finished runs are kept as they ended.
 // id is the topic; run is 1 for the first time the topic was chatted about, 2 for the next, and so on.
-export type Chat = { id: string, run: number, count: number, startedAt: Timestamp, lastActive: Timestamp }
+export type Chat = { id: string, run: number, count: number, startedAt: Timestamp, lastActive: Timestamp, lastMessageId: string }
 type Run = { startedAt: Timestamp, lastActive: Timestamp, count: number, lastMessageId: string }
 // What happened when the visitor opened a topic or sent a message
 export type ChatStart = { run: number, started: boolean }
@@ -145,7 +145,7 @@ export const timeLeftSince = (lastActiveMs: number, backend: Backend) => lastAct
 // onActive reports when the run last had activity (read once, then taken from the messages themselves),
 // so a visitor in a chat can see it end without also listening to the whole chat list.
 export function watchMessages(backend: Backend, topic: string,
-  onMessages: (messages: Message[]) => void, onActive: (lastActiveMs: number) => void, onError: (e: Error) => void) {
+  onMessages: (messages: Message[], run: number) => void, onActive: (lastActiveMs: number) => void, onError: (e: Error) => void) {
   let run = 0
   let active = 0
   const noteActive = (ms: number) => { if (ms > active) onActive(active = ms) }
@@ -158,7 +158,7 @@ export function watchMessages(backend: Backend, topic: string,
     run = next
     active = 0
     stopMessages()
-    onMessages([])
+    onMessages([], next)
     onActive(0)
     getDoc(runRef(backend, topic, next)).then(started => {
       if (run === next && started.exists()) noteActive((started.data().lastActive as Timestamp).toMillis())
@@ -166,7 +166,7 @@ export function watchMessages(backend: Backend, topic: string,
     const recent = query(collection(runRef(backend, topic, next), 'messages'), orderBy('createdAt', 'desc'), limit(SHOWN_MESSAGES))
     stopMessages = onSnapshot(recent, messages => {
       const shown = messages.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) } as Message & { createdAt: Timestamp })).reverse()
-      onMessages(shown)
+      onMessages(shown, next)
       if (shown.length) noteActive(shown[shown.length - 1].createdAt.toMillis())
     }, e => {
       // A finished run's messages are not readable, which just means there is nothing to show
@@ -207,7 +207,7 @@ export async function openChat(backend: Backend, topic: string): Promise<ChatSta
   })
 }
 
-export async function sendMessage(backend: Backend, topic: string, author: string, text: string): Promise<ChatStart> {
+export async function sendMessage(backend: Backend, topic: string, author: string, text: string): Promise<ChatStart & { messageId: string }> {
   const limitsRef = doc(backend.db, 'users', backend.uid)
   return runTransaction(backend.db, async transaction => {
     const { runs, live } = await findRun(transaction, backend, topic)
@@ -228,6 +228,6 @@ export async function sendMessage(backend: Backend, topic: string, author: strin
       lastMessageId: message.id,
     })
     transaction.set(message, { author, text, createdAt: serverTimestamp() })
-    return { run, started: !live }
+    return { run, started: !live, messageId: message.id }
   })
 }
