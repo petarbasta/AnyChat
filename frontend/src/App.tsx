@@ -362,14 +362,17 @@ export default function App() {
             </h1>
           </div>
           <hr className="w-100 mt-1" />
-          <div className="flex-grow-1" style={{ ...font, minHeight: 0, overflowY: 'auto', wordBreak: 'break-word' }}>
-            {visible.map(message => (
-              <div key={message.id} style={{ whiteSpace: 'pre-wrap' }}>
-                <span style={{ color: authorColor(message.author) }}>{message.author}:</span> {message.text}
-              </div>
-            ))}
-            <div ref={bottom} />
-          </div>
+          {/* Same floating thumb as Live Chats; one wrapper div so it re-measures as messages arrive */}
+          <OverlayScroll style={{ ...font, wordBreak: 'break-word', paddingRight: 16 }}>
+            <div>
+              {visible.map(message => (
+                <div key={message.id} style={{ whiteSpace: 'pre-wrap' }}>
+                  <span style={{ color: authorColor(message.author) }}>{message.author}:</span> {message.text}
+                </div>
+              ))}
+              <div ref={bottom} />
+            </div>
+          </OverlayScroll>
           <small className="text-muted text-center">
             Chats disappear after 10 quiet minutes. Don't share anything private.{' '}
             <a href="/privacy.html">Privacy</a>
