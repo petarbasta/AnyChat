@@ -139,6 +139,7 @@ export function watchChats(backend: Backend, onChats: (chats: Chat[]) => void, o
 
 // Whether a run whose last message was at `lastActiveMs` has ended
 export const isChatOver = (lastActiveMs: number, backend: Backend) => serverNow(backend) >= lastActiveMs + CHAT_LIFETIME_MS
+export const timeLeftSince = (lastActiveMs: number, backend: Backend) => lastActiveMs + CHAT_LIFETIME_MS - serverNow(backend)
 
 // Calls back with the last messages of the topic's newest run, following it when the topic starts a new run.
 // onActive reports when the run last had activity (read once, then taken from the messages themselves),
