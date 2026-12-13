@@ -52,73 +52,114 @@ service cloud.firestore {
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
+    // Every topic keeps all of its runs: chats/{topic}/runs/{n}/messages/{id}.
+    // The runs of every topic can be listed together, which is how the live chat list works.
+    match /{path=**}/runs/{runId} {
+      allow read: if signedIn();
+    }
+
+    // The topic itself only remembers how many runs it has had
     match /chats/{chatId} {
-      // The write includes a brand new message
-      function addsMessage() {
-        let message = /databases/$(database)/documents/chats/$(chatId)/messages/$(request.resource.data.lastMessageId);
-        return !exists(message) && existsAfter(message);
+      function runPath(n) {
+        return /databases/$(database)/documents/chats/$(chatId)/runs/$(string(n));
       }
-      // The same write counts one new topic against the visitor's limit
-      function countsTopic() {
-        let before = get(userDoc(request.auth.uid)).data;
-        let after = getAfter(userDoc(request.auth.uid)).data;
-        return (over(before.topicWindowStart) && after.topicWindowStart == request.time && after.topicCount == 1)
-          || (!over(before.topicWindowStart) && after.topicWindowStart == before.topicWindowStart
-              && after.topicCount == before.topicCount + 1 && after.topicCount <= 3);
-      }
-      function validShape() {
-        let chat = request.resource.data;
-        return signedIn()
-          && chatId.size() <= 40
-          && chat.keys().hasOnly(['startedAt', 'lastActive', 'count', 'lastMessageId'])
-          && chat.keys().hasAll(['startedAt', 'lastActive', 'count', 'lastMessageId'])
-          && chat.lastMessageId is string
-          && chat.lastActive == request.time;
-      }
-      function startsFresh() {
-        let chat = request.resource.data;
-        return chat.startedAt == request.time
-          && ((chat.count == 0 && chat.lastMessageId == '') || (chat.count == 1 && addsMessage()))
-          && countsTopic();
+      function topicPath() {
+        return /databases/$(database)/documents/chats/$(chatId);
       }
 
       allow read: if signedIn();
-      allow create: if validShape() && startsFresh();
-      allow update: if validShape() && (
-        (over(resource.data.lastActive) && startsFresh())
-        || (!over(resource.data.lastActive)
-            && request.resource.data.startedAt == resource.data.startedAt
-            && request.resource.data.count == resource.data.count + 1
-            && addsMessage())
-      );
+      // A new topic starts its first run in the same write
+      allow create: if signedIn()
+        && chatId.size() <= 40
+        && chatId == chatId.lower()
+        && request.resource.data.keys().hasOnly(['runs'])
+        && request.resource.data.runs == 1
+        && !exists(runPath(1)) && existsAfter(runPath(1));
+      // A returning topic starts its next run in the same write
+      allow update: if signedIn()
+        && request.resource.data.keys().hasOnly(['runs'])
+        && request.resource.data.runs == resource.data.get('runs', 0) + 1
+        && !exists(runPath(request.resource.data.runs)) && existsAfter(runPath(request.resource.data.runs));
 
-      match /messages/{messageId} {
-        function chat() {
-          return get(/databases/$(database)/documents/chats/$(chatId)).data;
+      // One run is one stretch of chatting. It ends after 10 quiet minutes and is never overwritten.
+      match /runs/{runId} {
+        function runNumber() {
+          return int(runId);
         }
-        function claim() {
-          return get(/databases/$(database)/documents/usernames/$(request.resource.data.author.lower())).data;
+        // The write includes a brand new message
+        function addsMessage() {
+          let message = /databases/$(database)/documents/chats/$(chatId)/runs/$(runId)/messages/$(request.resource.data.lastMessageId);
+          return !exists(message) && existsAfter(message);
         }
-        // Only messages from the current, unexpired run of the chat can be read
-        allow read: if signedIn() && !over(chat().lastActive) && resource.data.createdAt >= chat().startedAt;
-        allow create: if signedIn()
-          && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
-          && request.resource.data.author is string
-          && request.resource.data.author.matches('^[A-Za-z0-9_-]{1,20}$')
-          && request.resource.data.text is string
-          && request.resource.data.text.size() > 0
-          && request.resource.data.text.size() <= 500
-          && request.resource.data.createdAt == request.time
-          // The author must be the name this visitor currently holds
-          && claim().uid == request.auth.uid
-          && claim().name == request.resource.data.author
-          && !over(claim().lastActive)
-          // At most one message every 2 seconds
-          && request.time >= get(userDoc(request.auth.uid)).data.lastMessageAt + duration.value(2, 's')
-          && getAfter(userDoc(request.auth.uid)).data.lastMessageAt == request.time
-          // Written together with the chat update that points at this message
-          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastMessageId == messageId
-          && getAfter(/databases/$(database)/documents/chats/$(chatId)).data.lastActive == request.time;
+        // The same write counts one new run against the visitor's topic limit
+        function countsTopic() {
+          let before = get(userDoc(request.auth.uid)).data;
+          let after = getAfter(userDoc(request.auth.uid)).data;
+          return (over(before.topicWindowStart) && after.topicWindowStart == request.time && after.topicCount == 1)
+            || (!over(before.topicWindowStart) && after.topicWindowStart == before.topicWindowStart
+                && after.topicCount == before.topicCount + 1 && after.topicCount <= 3);
+        }
+        // Run n can only start when the topic moves from n-1 runs to n, and run n-1 is over
+        function startsNextRun() {
+          let previous = exists(topicPath()) ? get(topicPath()).data.get('runs', 0) : 0;
+          return runNumber() >= 1
+            && previous == runNumber() - 1
+            && getAfter(topicPath()).data.runs == runNumber()
+            && (previous == 0 || over(get(runPath(previous)).data.lastActive));
+        }
+        function validShape() {
+          let run = request.resource.data;
+          return signedIn()
+            && run.keys().hasOnly(['startedAt', 'lastActive', 'count', 'lastMessageId'])
+            && run.keys().hasAll(['startedAt', 'lastActive', 'count', 'lastMessageId'])
+            && run.count is int
+            && run.lastMessageId is string
+            && run.lastActive == request.time;
+        }
+        function startsFresh() {
+          let run = request.resource.data;
+          return run.startedAt == request.time
+            && ((run.count == 0 && run.lastMessageId == '') || (run.count == 1 && addsMessage()))
+            && startsNextRun()
+            && countsTopic();
+        }
+
+        allow create: if validShape() && startsFresh();
+        // Only a live run takes messages; a finished run stays exactly as it ended
+        allow update: if validShape()
+          && !over(resource.data.lastActive)
+          && request.resource.data.startedAt == resource.data.startedAt
+          && request.resource.data.count == resource.data.count + 1
+          && addsMessage();
+
+        match /messages/{messageId} {
+          function run() {
+            return get(/databases/$(database)/documents/chats/$(chatId)/runs/$(runId)).data;
+          }
+          function claim() {
+            return get(/databases/$(database)/documents/usernames/$(request.resource.data.author.lower())).data;
+          }
+          // Only messages from a live run can be read on the site (finished runs stay stored)
+          allow read: if signedIn() && !over(run().lastActive);
+          allow create: if signedIn()
+            && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
+            && request.resource.data.author is string
+            && request.resource.data.author.matches('^[A-Za-z0-9_-]{1,20}$')
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 500
+            && request.resource.data.createdAt == request.time
+            // The author must be the name this visitor currently holds
+            && claim().uid == request.auth.uid
+            && claim().name == request.resource.data.author
+            && !over(claim().lastActive)
+            // At most one message every 2 seconds
+            && request.time >= get(userDoc(request.auth.uid)).data.lastMessageAt + duration.value(2, 's')
+            && getAfter(userDoc(request.auth.uid)).data.lastMessageAt == request.time
+            // Written together with the run update that points at this message
+            && getAfter(/databases/$(database)/documents/chats/$(chatId)/runs/$(runId)).data.lastMessageId == messageId
+            && getAfter(/databases/$(database)/documents/chats/$(chatId)/runs/$(runId)).data.lastActive == request.time;
+        }
       }
     }
   }

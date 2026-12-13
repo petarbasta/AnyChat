@@ -2,12 +2,15 @@ import { readFileSync } from 'node:fs'
 import { after, beforeEach, test } from 'node:test'
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing'
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
+  collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
+  writeBatch,
 } from 'firebase/firestore'
 
+// emulators:exec tells us where the emulator is; otherwise use the default port
+const [emulatorHost, emulatorPort] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':')
 const env = await initializeTestEnvironment({
   projectId: 'demo-anychat',
-  firestore: { host: '127.0.0.1', port: 8080, rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
+  firestore: { host: emulatorHost, port: Number(emulatorPort), rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
 })
 beforeEach(() => env.clearFirestore())
 after(() => env.cleanup())
@@ -30,37 +33,46 @@ const seedUser = (over = {}) => seed(db => setDoc(doc(db, 'users/u1'),
   { lastMessageAt: ago(1), topicWindowStart: ago(1), topicCount: 0, ...over }))
 const seedName = (over = {}) => seed(db => setDoc(doc(db, 'usernames/sam'),
   { uid: 'u1', name: 'Sam', lastActive: ago(1), ...over }))
-// A chat with one old message, last active the given number of minutes ago
-const seedChat = minutes => seed(async db => {
-  await setDoc(doc(db, 'chats/cats'), { startedAt: ago(30), lastActive: ago(minutes), count: 1, lastMessageId: 'old' })
-  await setDoc(doc(db, 'chats/cats/messages/old'), { author: 'Sam', text: 'hi', createdAt: ago(20) })
+// A topic on its Nth run (default the first), last active the given number of minutes ago, holding one old message
+const seedChat = (minutes, run = 1) => seed(async db => {
+  await setDoc(doc(db, 'chats/cats'), { runs: run })
+  await setDoc(doc(db, `chats/cats/runs/${run}`), { startedAt: ago(30), lastActive: ago(minutes), count: 1, lastMessageId: 'old' })
+  await setDoc(doc(db, `chats/cats/runs/${run}/messages/old`), { author: 'Sam', text: 'hi', createdAt: ago(20) })
 })
-const startedAt = () => seed(async db => (await getDoc(doc(db, 'chats/cats'))).data().startedAt)
+const startedAt = (run = 1) => seed(async db => (await getDoc(doc(db, `chats/cats/runs/${run}`))).data().startedAt)
 const userCounters = () => seed(async db => (await getDoc(doc(db, 'users/u1'))).data())
+const runData = (run = 1) => seed(async db => (await getDoc(doc(db, `chats/cats/runs/${run}`))).data())
 
 async function ready(user = {}, name = {}) {
   await seedUser(user)
   await seedName(name)
 }
 
-// One batch the way the app writes it: chat + message + visitor counters
-async function send({ id = 'm1', chat = {}, message = {}, user = {}, who = me() } = {}) {
+// One batch the way the app writes it: run + message + visitor counters (+ the topic when a run starts)
+async function send({ id = 'm1', run = 1, starts = true, topic = {}, data = {}, message = {}, user = {}, who = me() } = {}) {
   const batch = writeBatch(who)
-  batch.set(doc(who, 'chats/cats'), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 1, lastMessageId: id, ...chat })
-  batch.set(doc(who, `chats/cats/messages/${id}`), { author: 'Sam', text: 'hi', createdAt: serverTimestamp(), ...message })
+  if (starts) batch.set(doc(who, 'chats/cats'), { runs: run, ...topic })
+  batch.set(doc(who, `chats/cats/runs/${run}`),
+    { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 1, lastMessageId: id, ...data })
+  batch.set(doc(who, `chats/cats/runs/${run}/messages/${id}`), { author: 'Sam', text: 'hi', createdAt: serverTimestamp(), ...message })
   batch.update(doc(who, 'users/u1'), { lastMessageAt: serverTimestamp(), ...user })
   return batch.commit()
 }
 
-// Opens a chat without a message (counts as creating a topic)
-function open({ chat = {}, user = {} } = {}) {
+// A message into the live run the seed made
+const sendLive = async (extra = {}) => send({ starts: false, data: { startedAt: await startedAt(), count: 2 }, ...extra })
+
+// Opens a run without a message (counts as creating a topic)
+function open({ run = 1, topic = {}, data = {}, user = {} } = {}) {
   const batch = writeBatch(me())
-  batch.set(doc(me(), 'chats/cats'), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '', ...chat })
+  batch.set(doc(me(), 'chats/cats'), { runs: run, ...topic })
+  batch.set(doc(me(), `chats/cats/runs/${run}`),
+    { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '', ...data })
   batch.update(doc(me(), 'users/u1'), { topicCount: 1, ...user })
   return batch.commit()
 }
 
-const readSince = (who, since) => getDocs(query(collection(who, 'chats/cats/messages'), where('createdAt', '>=', since)))
+const readMessages = (who, run = 1) => getDocs(query(collection(who, `chats/cats/runs/${run}/messages`), orderBy('createdAt', 'desc')))
 
 // ---- signing in ----
 test('nothing works without signing in', async () => {
@@ -141,63 +153,120 @@ test('topic names are limited to 40 characters', async () => {
   await ready()
   const long = 'a'.repeat(41)
   const batch = writeBatch(me())
-  batch.set(doc(me(), `chats/${long}`), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '' })
+  batch.set(doc(me(), `chats/${long}`), { runs: 1 })
+  batch.set(doc(me(), `chats/${long}/runs/1`), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '' })
   batch.update(doc(me(), 'users/u1'), { topicCount: 1 })
   await assertFails(batch.commit())
 })
 
-// ---- messages ----
-test('the first message can create a chat', async () => {
+test('topic names must be lowercase', async () => {
+  await ready()
+  const batch = writeBatch(me())
+  batch.set(doc(me(), 'chats/Cats'), { runs: 1 })
+  batch.set(doc(me(), 'chats/Cats/runs/1'), { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 0, lastMessageId: '' })
+  batch.update(doc(me(), 'users/u1'), { topicCount: 1 })
+  await assertFails(batch.commit())
+})
+
+test('a topic cannot be created without its first run, or with a different run number', async () => {
+  await ready()
+  await assertFails(setDoc(doc(me(), 'chats/cats'), { runs: 1 }))
+  await assertFails(open({ run: 2, topic: { runs: 2 } }))
+  await assertFails(open({ topic: { runs: 2 } }))
+})
+
+// ---- runs ----
+test('the first message can create a topic and its first run', async () => {
   await ready()
   await assertSucceeds(send({ user: { topicCount: 1 } }))
 })
 
-test('a live chat accepts a message without using the topic limit', async () => {
+test('a live run accepts a message without using the topic limit', async () => {
   await ready()
   await seedChat(5)
-  await assertSucceeds(send({ chat: { startedAt: await startedAt(), count: 2 } }))
+  await assertSucceeds(sendLive())
 })
 
+test('a live run cannot be reset, restarted or kept alive without a message', async () => {
+  await ready()
+  await seedChat(5)
+  await assertFails(open())
+  await assertFails(open({ run: 2, topic: { runs: 2 } }))
+  await assertFails(setDoc(doc(me(), 'chats/cats/runs/1'), { startedAt: await startedAt(), lastActive: serverTimestamp(), count: 2, lastMessageId: 'old' }))
+})
+
+test('an expired run restarts as a new run next to the old one, and counts as a new topic', async () => {
+  await ready()
+  await seedChat(11)
+  const before = await runData(1)
+  await assertSucceeds(send({ run: 2, user: { topicCount: 1 } }))
+  const after = await runData(1)
+  if (after.count !== before.count || !after.startedAt.isEqual(before.startedAt) || !after.lastActive.isEqual(before.lastActive)) {
+    throw new Error('the old run changed')
+  }
+  const second = await runData(2)
+  if (second.count !== 1) throw new Error('the new run should have one message')
+  await seed(async db => {
+    if ((await getDoc(doc(db, 'chats/cats/runs/1/messages/old'))).data().text !== 'hi') throw new Error('old message changed')
+  })
+})
+
+test('a run cannot be restarted over the old one, or skip a number', async () => {
+  await ready()
+  await seedChat(11)
+  await assertFails(send({ run: 1, starts: false, user: { topicCount: 1 } }))
+  await assertFails(send({ run: 3, topic: { runs: 3 }, user: { topicCount: 1 } }))
+})
+
+test('restarting a topic is limited like any other new topic', async () => {
+  await ready({ topicCount: 3 })
+  await seedChat(11)
+  await assertFails(send({ run: 2, user: { topicCount: 4 } }))
+})
+
+test('a finished run no longer takes messages', async () => {
+  await ready()
+  await seedChat(11)
+  await assertFails(sendLive())
+})
+
+test('a topic cannot start a new run while its last run is still live', async () => {
+  await ready()
+  await seedChat(5)
+  await assertFails(send({ run: 2, user: { topicCount: 1 } }))
+})
+
+test('a topic from before runs existed starts its first run', async () => {
+  await ready()
+  await seed(db => setDoc(doc(db, 'chats/cats'), { startedAt: ago(60), lastActive: ago(50), count: 3, lastMessageId: 'x' }))
+  await assertSucceeds(send({ user: { topicCount: 1 } }))
+})
+
+// ---- messages ----
 test('messages faster than every 2 seconds are refused', async () => {
   await ready({ lastMessageAt: ago(0, 1) })
   await seedChat(5)
-  await assertFails(send({ chat: { startedAt: await startedAt(), count: 2 } }))
+  await assertFails(sendLive())
 })
 
 test('a message must be written with the visitor limits update', async () => {
   await ready()
   await seedChat(5)
   const batch = writeBatch(me())
-  batch.set(doc(me(), 'chats/cats'), { startedAt: await startedAt(), lastActive: serverTimestamp(), count: 2, lastMessageId: 'm1' })
-  batch.set(doc(me(), 'chats/cats/messages/m1'), { author: 'Sam', text: 'hi', createdAt: serverTimestamp() })
+  batch.set(doc(me(), 'chats/cats/runs/1'), { startedAt: await startedAt(), lastActive: serverTimestamp(), count: 2, lastMessageId: 'm1' })
+  batch.set(doc(me(), 'chats/cats/runs/1/messages/m1'), { author: 'Sam', text: 'hi', createdAt: serverTimestamp() })
   await assertFails(batch.commit())
 })
 
 test('a message cannot use a name held by someone else, an idle name or an unclaimed name', async () => {
   await ready({}, { uid: 'u2' })
   await seedChat(5)
-  await assertFails(send({ chat: { startedAt: await startedAt(), count: 2 } }))
+  await assertFails(sendLive())
   await seedName({ lastActive: ago(11) })
-  await assertFails(send({ chat: { startedAt: await startedAt(), count: 2 } }))
+  await assertFails(sendLive())
   await seedName()
-  await assertFails(send({ chat: { startedAt: await startedAt(), count: 2 }, message: { author: 'Bob' } }))
-  await assertSucceeds(send({ chat: { startedAt: await startedAt(), count: 2 } }))
-})
-
-test('a live chat cannot be reset or kept alive without a message', async () => {
-  await ready()
-  await seedChat(5)
-  await assertFails(open())
-  await assertFails(setDoc(doc(me(), 'chats/cats'), { startedAt: await startedAt(), lastActive: serverTimestamp(), count: 2, lastMessageId: 'old' }))
-})
-
-test('an expired chat restarts with a message and counts as a new topic', async () => {
-  await ready()
-  await seedChat(11)
-  await assertSucceeds(send({ user: { topicCount: 1 } }))
-  await seedChat(11)
-  await seedUser({ topicCount: 3 })
-  await assertFails(send({ user: { topicCount: 4 } }))
+  await assertFails(sendLive({ message: { author: 'Bob' } }))
+  await assertSucceeds(sendLive())
 })
 
 test('bad messages are rejected', async () => {
@@ -205,24 +274,39 @@ test('bad messages are rejected', async () => {
   await assertFails(send({ user: { topicCount: 1 }, message: { text: 'x'.repeat(501) } }))
   await assertFails(send({ user: { topicCount: 1 }, message: { text: '' } }))
   await assertFails(send({ user: { topicCount: 1 }, message: { createdAt: ago(1) } }))
-  await assertFails(setDoc(doc(me(), 'chats/cats/messages/loose'), { author: 'Sam', text: 'hi', createdAt: serverTimestamp() }))
+  await assertFails(setDoc(doc(me(), 'chats/cats/runs/1/messages/loose'), { author: 'Sam', text: 'hi', createdAt: serverTimestamp() }))
 })
 
 // ---- reading ----
-test('messages are readable while the chat is live', async () => {
+test('the live chat list can query the runs of every topic', async () => {
   await seedChat(5)
-  await assertSucceeds(readSince(me(), await startedAt()))
+  await assertSucceeds(getDocs(query(collectionGroup(me(), 'runs'), where('lastActive', '>', ago(10)), orderBy('lastActive', 'desc'))))
+  await assertFails(getDocs(query(collectionGroup(anon(), 'runs'), where('lastActive', '>', ago(10)))))
 })
 
-test('messages of an expired chat are not readable', async () => {
+test('messages are readable while the run is live', async () => {
+  await seedChat(5)
+  await assertSucceeds(readMessages(me()))
+})
+
+test('messages of a finished run are not readable on the site', async () => {
   await seedChat(11)
-  await assertFails(readSince(me(), await startedAt()))
+  await assertFails(readMessages(me()))
 })
 
-test('messages from before a restart are not readable', async () => {
+test('after a restart only the new run is readable, and the old one stays stored', async () => {
   await ready()
   await seedChat(11)
-  await send({ user: { topicCount: 1 } })
-  await assertSucceeds(readSince(me(), await startedAt()))
-  await assertFails(readSince(me(), ago(60)))
+  await send({ run: 2, user: { topicCount: 1 } })
+  await assertSucceeds(readMessages(me(), 2))
+  await assertFails(readMessages(me(), 1))
+  await seed(async db => {
+    if ((await getDocs(collection(db, 'chats/cats/runs/1/messages'))).size !== 1) throw new Error('old run lost its message')
+  })
+})
+
+test('runs cannot be deleted', async () => {
+  await seedChat(11)
+  await assertFails(deleteDoc(doc(me(), 'chats/cats/runs/1')))
+  await assertFails(deleteDoc(doc(me(), 'chats/cats')))
 })
