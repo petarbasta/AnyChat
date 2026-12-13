@@ -7,6 +7,7 @@ import {
 import OverlayScroll from './OverlayScroll'
 import { track } from './analytics'
 import logo from './logo.jpg'
+import './save-feedback.css'
 
 const font: CSSProperties = { fontFamily: 'Courier' }
 const panel: CSSProperties = { border: '2px solid grey', backgroundColor: '#FFE4C4' }
@@ -79,6 +80,7 @@ export default function App() {
   const [name, setName] = useState('') // the username this visitor holds, once claimed
   const [nameDraft, setNameDraft] = useState('')
   const [editingName, setEditingName] = useState(false)
+  const [nameSave, setNameSave] = useState<'idle' | 'saving'>('idle') // feedback on the username check button
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
@@ -185,8 +187,9 @@ export default function App() {
   async function chooseName(event: FormEvent) {
     event.preventDefault()
     const wanted = nameDraft.trim()
-    if (!backend || !wanted) return
+    if (!backend || !wanted || nameSave !== 'idle') return
     setError('')
+    setNameSave('saving')
     try {
       await holdName(wanted)
       if (name && name.toLowerCase() !== wanted.toLowerCase()) await releaseName(backend, name)
@@ -196,6 +199,8 @@ export default function App() {
       setEditingName(false)
     } catch (e) {
       fail(e)
+    } finally {
+      setNameSave('idle')
     }
   }
 
@@ -263,8 +268,8 @@ export default function App() {
         {editingName ? (
           <form className="mt-3 w-100" onSubmit={chooseName}
             style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center', containerType: 'inline-size' }}
-            onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setEditingName(false) }}
-            onKeyDown={e => { if (e.key === 'Escape') setEditingName(false) }}>
+            onBlur={e => { if (nameSave === 'idle' && !e.currentTarget.contains(e.relatedTarget as Node | null)) setEditingName(false) }}
+            onKeyDown={e => { if (e.key === 'Escape' && nameSave === 'idle') setEditingName(false) }}>
             <span />
             <input className="form-control rounded-pill text-center" maxLength={MAX_AUTHOR} autoFocus
               aria-label="Username" enterKeyHint="done"
@@ -273,9 +278,9 @@ export default function App() {
               onFocus={e => e.target.select()}
               onChange={e => setNameDraft(e.target.value)} />
             <span className="d-flex flex-nowrap">
-              <button className="btn btn-sm ml-1" style={button} type="submit" aria-label="Save username"
-                onMouseDown={e => e.preventDefault()} disabled={!nameDraft.trim()}>&#10003;</button>
-              <button className="btn btn-sm ml-1" style={button} type="button" aria-label="Cancel"
+              <button className={`btn btn-sm ml-1 save-btn ${nameSave === 'saving' ? 'saving' : ''}`} style={button} type="submit" aria-label="Save username"
+                aria-busy={nameSave === 'saving'} onMouseDown={e => e.preventDefault()} disabled={!nameDraft.trim()}>&#10003;</button>
+              <button className={`btn btn-sm ml-1 cancel-btn ${nameSave === 'saving' ? 'saving' : ''}`} style={button} type="button" aria-label="Cancel"
                 onMouseDown={e => e.preventDefault()} onClick={() => setEditingName(false)}>&#10005;</button>
             </span>
           </form>
@@ -284,7 +289,7 @@ export default function App() {
             {name ? <>Chatting as{' '}
               <button type="button" className="btn btn-link p-0 align-baseline" title="Change username" onClick={startChangingName}
                 style={{ ...font, color: authorColor(name), fontWeight: 'bold', textDecoration: 'none' }}>
-                {name} <span aria-hidden="true" style={{ fontWeight: 'normal', fontSize: '0.8em' }}>&#9998;</span>
+                {name}<span aria-hidden="true" style={{ fontWeight: 'normal', fontSize: '1.3em', lineHeight: 1, display: 'inline-block', verticalAlign: '-0.13em', width: 0, whiteSpace: 'nowrap', marginLeft: '0.35em' }}>&#9998;</span>
               </button></> : 'Getting you a username... '}
           </div>
         )}
