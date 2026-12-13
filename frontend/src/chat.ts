@@ -118,10 +118,17 @@ export function watchChats(backend: Backend, onChats: (chats: Chat[]) => void, o
   }, onError)
 }
 
-// Calls back with the last messages of the topic's newest run, following it when the topic starts a new run
+// Whether a run whose last message was at `lastActiveMs` has ended
+export const isChatOver = (lastActiveMs: number, backend: Backend) => serverNow(backend) >= lastActiveMs + CHAT_LIFETIME_MS
+
+// Calls back with the last messages of the topic's newest run, following it when the topic starts a new run.
+// onActive reports when the run last had activity (read once, then taken from the messages themselves),
+// so a visitor in a chat can see it end without also listening to the whole chat list.
 export function watchMessages(backend: Backend, topic: string,
-  onMessages: (messages: Message[]) => void, onError: (e: Error) => void) {
+  onMessages: (messages: Message[]) => void, onActive: (lastActiveMs: number) => void, onError: (e: Error) => void) {
   let run = 0
+  let active = 0
+  const noteActive = (ms: number) => { if (ms > active) onActive(active = ms) }
   let stopMessages = () => {}
   const stopTopic = onSnapshot(topicRef(backend, topic), snapshot => {
     // Wait for the server's data, which the security rules compare against
@@ -129,11 +136,18 @@ export function watchMessages(backend: Backend, topic: string,
     const next: number = snapshot.data().runs
     if (next === run) return
     run = next
+    active = 0
     stopMessages()
     onMessages([])
+    onActive(0)
+    getDoc(runRef(backend, topic, next)).then(started => {
+      if (run === next && started.exists()) noteActive((started.data().lastActive as Timestamp).toMillis())
+    }, onError)
     const recent = query(collection(runRef(backend, topic, next), 'messages'), orderBy('createdAt', 'desc'), limit(SHOWN_MESSAGES))
     stopMessages = onSnapshot(recent, messages => {
-      onMessages(messages.docs.map(d => ({ id: d.id, ...d.data() } as Message)).reverse())
+      const shown = messages.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) } as Message & { createdAt: Timestamp })).reverse()
+      onMessages(shown)
+      if (shown.length) noteActive(shown[shown.length - 1].createdAt.toMillis())
     }, e => {
       // A finished run's messages are not readable, which just means there is nothing to show
       if ((e as { code?: string }).code !== 'permission-denied') onError(e)

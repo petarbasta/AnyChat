@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { connect, type Backend } from './firebase'
 import {
   ChatError, claimName, claimRandomName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
-  timeLeft, toChatId, watchChats, watchMessages, type Chat, type ChatStart, type Message,
+  isChatOver, timeLeft, toChatId, watchChats, watchMessages, type Chat, type ChatStart, type Message,
 } from './chat'
 import { track } from './analytics'
 import logo from './logo.jpg'
@@ -12,6 +12,8 @@ const panel: CSSProperties = { border: '2px solid grey', backgroundColor: '#FFE4
 const button: CSSProperties = { ...font, backgroundColor: '#FF7F50', border: '2px solid grey', margin: '0 4px' }
 // A held username frees up after 10 quiet minutes, so keep refreshing it while the page is open
 const KEEP_NAME_MS = 4 * 60 * 1000
+// Same breakpoint as Bootstrap's d-md classes that lay out the list beside the chat
+const WIDE = '(min-width: 768px)'
 
 // Same name, same colour
 function authorColor(author: string) {
@@ -33,6 +35,7 @@ export default function App() {
   const [chats, setChats] = useState<Chat[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [activeAt, setActiveAt] = useState(0) // when the open chat last had a message, 0 until known
   const [topic, setTopic] = useState('')
   const [name, setName] = useState('') // the username this visitor holds, once claimed
   const [nameDraft, setNameDraft] = useState('')
@@ -59,13 +62,17 @@ export default function App() {
       if (saved) {
         try {
           await claimName(connected, saved)
+          lastClaim.current = Date.now()
           chosen = saved
         } catch (e) {
           if (!(e instanceof ChatError)) throw e
         }
       }
       // New visitors, or ones whose name was taken meanwhile, get a random name
-      if (!chosen) chosen = await claimRandomName(connected)
+      if (!chosen) {
+        chosen = await claimRandomName(connected)
+        lastClaim.current = Date.now()
+      }
       localStorage.setItem('username', chosen)
       setName(chosen)
     }, fail)
@@ -74,17 +81,35 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
-  useEffect(() => backend ? watchChats(backend, setChats, fail) : undefined, [backend])
+  // Desktop shows the list beside the chat, so it stays live. On a phone it is only live on the list screen.
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches)
+  useEffect(() => {
+    const query = window.matchMedia(WIDE)
+    const update = () => setWide(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  const listLive = wide || !current
+  useEffect(() => backend && listLive ? watchChats(backend, setChats, fail) : undefined, [backend, listLive])
 
   useEffect(() => {
     setMessages([])
-    return backend && current ? watchMessages(backend, current, setMessages, fail) : undefined
+    setActiveAt(0)
+    return backend && current ? watchMessages(backend, current, setMessages, setActiveAt, fail) : undefined
   }, [backend, current])
+
+  // Claiming the name again keeps it held; remember when so a send doesn't have to
+  const lastClaim = useRef(0)
+  async function holdName(wanted: string) {
+    await claimName(backend!, wanted)
+    lastClaim.current = Date.now()
+  }
 
   useEffect(() => {
     if (!backend || !name) return
-    const timer = setInterval(() => claimName(backend, name).catch(fail), KEEP_NAME_MS)
+    const timer = setInterval(() => holdName(name).catch(fail), KEEP_NAME_MS)
     return () => clearInterval(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [backend, name])
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [messages])
@@ -99,8 +124,8 @@ export default function App() {
   const live = backend ? chats.filter(chat => timeLeft(chat, backend) > 0) : []
   const needle = search.trim().toLowerCase()
   const shown = needle ? live.filter(chat => chat.id.toLowerCase().includes(needle)) : live
-  const currentChat = live.find(chat => chat.id === current)
-  const visible = currentChat ? messages : []
+  // The open chat's messages show until its run ends
+  const visible = backend && activeAt && !isChatOver(activeAt, backend) ? messages : []
 
   async function chooseName(event: FormEvent) {
     event.preventDefault()
@@ -108,7 +133,7 @@ export default function App() {
     if (!backend || !wanted) return
     setError('')
     try {
-      await claimName(backend, wanted)
+      await holdName(wanted)
       if (name && name.toLowerCase() !== wanted.toLowerCase()) await releaseName(backend, name)
       localStorage.setItem('username', wanted)
       if (wanted !== name) track('name_changed')
@@ -160,8 +185,8 @@ export default function App() {
     setError('')
     setDraft('')
     try {
-      // In case the page was asleep and the name lapsed
-      await claimName(backend, name)
+      // Only if the page was asleep long enough that the name could have lapsed
+      if (Date.now() - lastClaim.current > KEEP_NAME_MS) await holdName(name)
       const start = await sendMessage(backend, current, name, text)
       track('message_sent', { topic: label(current) })
       if (!sentOne.current) {
