@@ -9,7 +9,8 @@ export const CHAT_LIFETIME_MS = 10 * 60 * 1000
 export const MAX_TOPIC = 40
 export const MAX_AUTHOR = 20
 export const MAX_TEXT = 500
-const MESSAGE_GAP_MS = 2000
+const MESSAGES_PER_WINDOW = 5
+const MESSAGE_WINDOW_MS = 10 * 1000
 const TOPICS_PER_WINDOW = 3
 const SHOWN_MESSAGES = 50
 
@@ -36,7 +37,8 @@ export function toChatId(topic: string): string | null {
   return !id || id === '.' || id === '..' || /^__.*__$/.test(id) ? null : id
 }
 
-export const isValidName = (name: string) => /^[A-Za-z0-9_-]{1,20}$/.test(name)
+// Letters, numbers, _ - # & and inner spaces; no space at either end
+export const isValidName = (name: string) => /^[A-Za-z0-9_#&-]([A-Za-z0-9_#& -]{0,18}[A-Za-z0-9_#&-])?$/.test(name)
 
 const ADJECTIVES = ['Brave', 'Calm', 'Clever', 'Cosmic', 'Curious', 'Eager', 'Fuzzy', 'Gentle', 'Happy', 'Jolly',
   'Lucky', 'Mellow', 'Nimble', 'Plucky', 'Quiet', 'Rapid', 'Sleepy', 'Sunny', 'Witty', 'Zesty']
@@ -66,7 +68,7 @@ const claimRef = (backend: Backend, name: string) => doc(backend.db, 'usernames'
 
 // Held while the visitor stays active; frees up after 10 quiet minutes
 export async function claimName(backend: Backend, name: string) {
-  if (!isValidName(name)) throw new ChatError('Use 1-20 letters, numbers, _ or -.')
+  if (!isValidName(name)) throw new ChatError('Use 1-20 letters, numbers, spaces, _ - # or &.')
   const ref = claimRef(backend, name)
   await runTransaction(backend.db, async transaction => {
     const snapshot = await transaction.get(ref)
@@ -82,15 +84,32 @@ export async function releaseName(backend: Backend, name: string) {
   if (snapshot.exists() && snapshot.data().uid === backend.uid) await deleteDoc(ref)
 }
 
-// ---- per-visitor limits: 1 message / 2 s and 3 new topics / 10 min ----
+// ---- per-visitor limits: 5 messages / 10 s and 3 new topics / 10 min ----
 
-type Limits = { lastMessageAt: Timestamp, topicWindowStart: Timestamp, topicCount: number }
+// msgWindowStart and msgCount are missing on documents made before the 5-per-10-seconds limit
+type Limits = {
+  lastMessageAt: Timestamp, topicWindowStart: Timestamp, topicCount: number, msgWindowStart?: Timestamp, msgCount?: number,
+}
 
 export async function ensureLimits(backend: Backend) {
   const ref = doc(backend.db, 'users', backend.uid)
   if (!(await getDoc(ref)).exists()) {
-    await setDoc(ref, { lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0 })
+    await setDoc(ref, {
+      lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0,
+      msgWindowStart: serverTimestamp(), msgCount: 0,
+    })
   }
+}
+
+// What the limits document should become when one more message is sent
+function nextMessageCount(limits: Limits, backend: Backend) {
+  const start = limits.msgWindowStart ?? limits.lastMessageAt
+  const count = limits.msgCount ?? 0
+  if (serverNow(backend) >= start.toMillis() + MESSAGE_WINDOW_MS) {
+    return { msgWindowStart: serverTimestamp(), msgCount: 1 }
+  }
+  if (count >= MESSAGES_PER_WINDOW) throw new ChatError('Slow down a little.')
+  return { msgWindowStart: start, msgCount: count + 1 }
 }
 
 // What the limits document should become when one more topic is created
@@ -192,13 +211,11 @@ export async function sendMessage(backend: Backend, topic: string, author: strin
   return runTransaction(backend.db, async transaction => {
     const { runs, live } = await findRun(transaction, backend, topic)
     const limits = (await transaction.get(limitsRef)).data() as Limits
-    if (serverNow(backend) < limits.lastMessageAt.toMillis() + MESSAGE_GAP_MS) {
-      throw new ChatError('Slow down a little.')
-    }
     const run = live ? runs : runs + 1
     const ref = runRef(backend, topic, run)
     transaction.update(limitsRef, {
       lastMessageAt: serverTimestamp(),
+      ...nextMessageCount(limits, backend),
       ...(live ? {} : nextTopicCount(limits, backend)),
     })
     if (!live) transaction.set(topicRef(backend, topic), { runs: run })

@@ -4,7 +4,7 @@ Web app for live chatting with strangers. Winner of Wellness award at McGill Cod
 
 ## Description
 
-Create or join a chat about any topic. A chat disappears after 10 minutes without a new message; while it is live, the last 50 messages are shown. Visitors sign in anonymously, pick a username that is unique across the site, and are limited to 1 message every 2 seconds and 3 new topics every 10 minutes (enforced in `firestore.rules`).
+Create or join a chat about any topic. A chat disappears after 10 minutes without a new message; while it is live, the last 50 messages are shown. Visitors sign in anonymously, pick a username that is unique across the site, and are limited to 5 messages every 10 seconds and 3 new topics every 10 minutes (enforced in `firestore.rules`).
 
 ## Demo
 

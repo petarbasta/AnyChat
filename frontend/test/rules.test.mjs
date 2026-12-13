@@ -30,7 +30,7 @@ const seed = async fn => {
   return result
 }
 const seedUser = (over = {}) => seed(db => setDoc(doc(db, 'users/u1'),
-  { lastMessageAt: ago(1), topicWindowStart: ago(1), topicCount: 0, ...over }))
+  { lastMessageAt: ago(1), topicWindowStart: ago(1), topicCount: 0, msgWindowStart: ago(1), msgCount: 0, ...over }))
 const seedName = (over = {}) => seed(db => setDoc(doc(db, 'usernames/sam'),
   { uid: 'u1', name: 'Sam', lastActive: ago(1), ...over }))
 // A topic on its Nth run (default the first), last active the given number of minutes ago, holding one old message
@@ -55,7 +55,7 @@ async function send({ id = 'm1', run = 1, starts = true, topic = {}, data = {}, 
   batch.set(doc(who, `chats/cats/runs/${run}`),
     { startedAt: serverTimestamp(), lastActive: serverTimestamp(), count: 1, lastMessageId: id, ...data })
   batch.set(doc(who, `chats/cats/runs/${run}/messages/${id}`), { author: 'Sam', text: 'hi', createdAt: serverTimestamp(), ...message })
-  batch.update(doc(who, 'users/u1'), { lastMessageAt: serverTimestamp(), ...user })
+  batch.update(doc(who, 'users/u1'), { lastMessageAt: serverTimestamp(), msgWindowStart: serverTimestamp(), msgCount: 1, ...user })
   return batch.commit()
 }
 
@@ -83,9 +83,9 @@ test('nothing works without signing in', async () => {
 
 test('a visitor can create their own limits document once, and only fresh', async () => {
   await assertSucceeds(setDoc(doc(me(), 'users/u1'),
-    { lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0 }))
+    { lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0, msgWindowStart: serverTimestamp(), msgCount: 0 }))
   await assertFails(setDoc(doc(stranger(), 'users/u1'),
-    { lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0 }))
+    { lastMessageAt: serverTimestamp(), topicWindowStart: serverTimestamp(), topicCount: 0, msgWindowStart: serverTimestamp(), msgCount: 0 }))
 })
 
 test('a visitor cannot reset their own limits', async () => {
@@ -115,8 +115,17 @@ test('an idle username can be taken over, and the holder can refresh and release
   await assertSucceeds(deleteDoc(doc(me(), 'usernames/sam')))
 })
 
+test('usernames can hold #, & and inner spaces', async () => {
+  await seedUser()
+  for (const name of ['olga#1 fan', 'R&B', 'a b']) {
+    await assertSucceeds(setDoc(doc(me(), 'usernames/' + name.toLowerCase()), { uid: 'u1', name, lastActive: serverTimestamp() }))
+  }
+})
+
 test('invalid usernames are rejected', async () => {
-  await assertFails(setDoc(doc(me(), 'usernames/has space'), { uid: 'u1', name: 'has space', lastActive: serverTimestamp() }))
+  await assertFails(setDoc(doc(me(), 'usernames/ sam'), { uid: 'u1', name: ' sam', lastActive: serverTimestamp() }))
+  await assertFails(setDoc(doc(me(), 'usernames/sam '), { uid: 'u1', name: 'sam ', lastActive: serverTimestamp() }))
+  await assertFails(setDoc(doc(me(), 'usernames/a.b'), { uid: 'u1', name: 'a.b', lastActive: serverTimestamp() }))
   await assertFails(setDoc(doc(me(), 'usernames/' + 'a'.repeat(21)), { uid: 'u1', name: 'a'.repeat(21), lastActive: serverTimestamp() }))
   await assertFails(setDoc(doc(me(), 'usernames/other'), { uid: 'u1', name: 'Sam', lastActive: serverTimestamp() }))
   await assertFails(setDoc(doc(me(), 'usernames/sam'), { uid: 'u2', name: 'Sam', lastActive: serverTimestamp() }))
@@ -243,10 +252,32 @@ test('a topic from before runs existed starts its first run', async () => {
 })
 
 // ---- messages ----
-test('messages faster than every 2 seconds are refused', async () => {
-  await ready({ lastMessageAt: ago(0, 1) })
+test('the fifth message in a 10 second window is accepted', async () => {
+  const start = ago(0, 3)
+  await ready({ msgWindowStart: start, msgCount: 4 })
   await seedChat(5)
-  await assertFails(sendLive())
+  await assertSucceeds(sendLive({ user: { msgWindowStart: start, msgCount: 5 } }))
+})
+
+test('the sixth message in a 10 second window is refused', async () => {
+  const start = ago(0, 3)
+  await ready({ msgWindowStart: start, msgCount: 5 })
+  await seedChat(5)
+  await assertFails(sendLive({ user: { msgWindowStart: start, msgCount: 6 } }))
+  await assertFails(sendLive({ user: { msgWindowStart: serverTimestamp(), msgCount: 1 } }))
+})
+
+test('a message cannot skip counting against the window', async () => {
+  const start = ago(0, 3)
+  await ready({ msgWindowStart: start, msgCount: 2 })
+  await seedChat(5)
+  await assertFails(sendLive({ user: { msgWindowStart: start, msgCount: 2 } }))
+})
+
+test('a new window opens after 10 seconds', async () => {
+  await ready({ msgWindowStart: ago(0, 11), msgCount: 5 })
+  await seedChat(5)
+  await assertSucceeds(sendLive())
 })
 
 test('a message must be written with the visitor limits update', async () => {

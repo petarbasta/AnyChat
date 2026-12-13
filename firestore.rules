@@ -13,8 +13,22 @@ service cloud.firestore {
       return request.time >= since + duration.value(10, 'm');
     }
 
-    // Per-visitor limits: 1 message every 2 seconds, 3 new topics every 10 minutes
+    // A username: letters, numbers, _ - # & and single inner spaces, 1-20 characters, no space at either end
+    function validName(name) {
+      return name is string && name.size() <= 20
+        && name.matches('^[A-Za-z0-9_#&-]([A-Za-z0-9_#& -]*[A-Za-z0-9_#&-])?$');
+    }
+
+    // Per-visitor limits: 5 messages every 10 seconds, 3 new topics every 10 minutes
     match /users/{uid} {
+      // Message window: a new one opens on the first message after 10 seconds. Older documents have no window yet.
+      function msgStepOk(before, after) {
+        let start = before.get('msgWindowStart', before.lastMessageAt);
+        let count = before.get('msgCount', 0);
+        let expired = request.time >= start + duration.value(10, 's');
+        return (expired && after.msgWindowStart == request.time && after.msgCount == 1)
+          || (!expired && after.msgWindowStart == start && after.msgCount == count + 1 && after.msgCount <= 5);
+      }
       function topicStepOk(before, after) {
         return (after.topicWindowStart == before.topicWindowStart && after.topicCount == before.topicCount)
           || (over(before.topicWindowStart) && after.topicWindowStart == request.time && after.topicCount == 1)
@@ -23,15 +37,21 @@ service cloud.firestore {
       }
       allow read: if signedIn() && request.auth.uid == uid;
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount'])
+        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount', 'msgWindowStart', 'msgCount'])
         && request.resource.data.lastMessageAt == request.time
         && request.resource.data.topicWindowStart == request.time
-        && request.resource.data.topicCount == 0;
+        && request.resource.data.topicCount == 0
+        && request.resource.data.msgWindowStart == request.time
+        && request.resource.data.msgCount == 0;
       allow update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount'])
+        && request.resource.data.keys().hasOnly(['lastMessageAt', 'topicWindowStart', 'topicCount', 'msgWindowStart', 'msgCount'])
         && (request.resource.data.lastMessageAt == resource.data.lastMessageAt
             || request.resource.data.lastMessageAt == request.time)
-        && topicStepOk(resource.data, request.resource.data);
+        && topicStepOk(resource.data, request.resource.data)
+        && (request.resource.data.lastMessageAt == resource.data.lastMessageAt
+            ? request.resource.data.get('msgWindowStart', null) == resource.data.get('msgWindowStart', null)
+              && request.resource.data.get('msgCount', null) == resource.data.get('msgCount', null)
+            : msgStepOk(resource.data, request.resource.data));
     }
 
     // One visitor per username across the whole site, held while they stay active
@@ -41,7 +61,7 @@ service cloud.firestore {
         return claim.keys().hasOnly(['uid', 'name', 'lastActive'])
           && claim.uid == request.auth.uid
           && claim.name is string
-          && claim.name.matches('^[A-Za-z0-9_-]{1,20}$')
+          && validName(claim.name)
           && claim.name.lower() == nameId
           && claim.lastActive == request.time;
       }
@@ -144,7 +164,7 @@ service cloud.firestore {
           allow create: if signedIn()
             && request.resource.data.keys().hasOnly(['author', 'text', 'createdAt'])
             && request.resource.data.author is string
-            && request.resource.data.author.matches('^[A-Za-z0-9_-]{1,20}$')
+            && validName(request.resource.data.author)
             && request.resource.data.text is string
             && request.resource.data.text.size() > 0
             && request.resource.data.text.size() <= 500
@@ -153,8 +173,7 @@ service cloud.firestore {
             && claim().uid == request.auth.uid
             && claim().name == request.resource.data.author
             && !over(claim().lastActive)
-            // At most one message every 2 seconds
-            && request.time >= get(userDoc(request.auth.uid)).data.lastMessageAt + duration.value(2, 's')
+            // At most 5 messages every 10 seconds (the visitor's counters are checked in the users rule)
             && getAfter(userDoc(request.auth.uid)).data.lastMessageAt == request.time
             // Written together with the run update that points at this message
             && getAfter(/databases/$(database)/documents/chats/$(chatId)/runs/$(runId)).data.lastMessageId == messageId
