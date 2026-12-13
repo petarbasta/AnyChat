@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import { connect, type Backend } from './firebase'
 import {
   ChatError, claimName, claimRandomName, ensureLimits, MAX_AUTHOR, MAX_TEXT, MAX_TOPIC, openChat, releaseName, sendMessage,
-  isChatOver, timeLeft, toChatId, watchChats, watchMessages, type Chat, type ChatStart, type Message,
+  isChatOver, timeLeft, timeLeftSince, toChatId, watchChats, watchMessages, type Chat, type ChatStart, type Message,
 } from './chat'
 import OverlayScroll from './OverlayScroll'
 import { track } from './analytics'
@@ -29,6 +29,27 @@ const label = (topic: string) => topic.toLowerCase().slice(0, MAX_TOPIC)
 const clock = (ms: number) => {
   const seconds = Math.ceil(ms / 1000)
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+const URGENT_MS = 2 * 60 * 1000
+
+// Time left in the open chat: a quiet outline, then filled red in its last two minutes
+function ChatTimer({ ms, className, style }: { ms: number, className?: string, style?: CSSProperties }) {
+  const urgent = ms <= URGENT_MS
+  return (
+    <span className={className} role="timer" title="Time left before this chat disappears" style={{
+      ...style, ...font, display: 'inline-flex', alignItems: 'center', gap: 5, lineHeight: 1, padding: '4px 10px', borderRadius: 999,
+      fontSize: '.9rem', fontWeight: urgent ? 'bold' : 'normal',
+      ...(urgent
+        ? { backgroundColor: '#E24B4A', color: 'white', border: '2px solid grey' }
+        : { color: 'dimgrey', border: '2px solid grey' }),
+    }}>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+      </svg>
+      {clock(ms)}
+    </span>
+  )
 }
 
 export default function App() {
@@ -125,6 +146,7 @@ export default function App() {
   const live = backend ? chats.filter(chat => timeLeft(chat, backend) > 0) : []
   const needle = search.trim().toLowerCase()
   const shown = needle ? live.filter(chat => chat.id.toLowerCase().includes(needle)) : live
+  const openLeft = backend && activeAt ? timeLeftSince(activeAt, backend) : 0
   // The open chat's messages show until its run ends
   const visible = backend && activeAt && !isChatOver(activeAt, backend) ? messages : []
 
@@ -277,19 +299,29 @@ export default function App() {
 
       <div className={`${current ? 'd-flex' : 'd-none'} d-md-flex flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
         <div className="rounded-lg d-flex flex-column flex-grow-1 p-3" style={{ ...panel, minHeight: 0 }}>
-          <button className="btn btn-sm d-md-none align-self-start mb-2" style={button} type="button"
-            onClick={() => setCurrent(null)}>&larr; Topics</button>
-          <h1 className="text-center h3" style={font} title={current ?? undefined}>
-            {current ? <>
-              <small className="d-block text-muted" style={{ fontSize: '.75rem', letterSpacing: '.12em', textTransform: 'uppercase' }}>
-                Chatting about
-              </small>
-              {/* Two lines at most; the full name shows on hover */}
-              <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>
-                {current}
-              </span>
-            </> : 'Select a topic to begin chatting'}
-          </h1>
+          {/* On a phone the timer shares the back button's row; on desktop it sits level with the title */}
+          <div className="d-flex align-items-center d-md-none mb-2">
+            <button className="btn btn-sm" style={button} type="button"
+              onClick={() => setCurrent(null)}>&larr; Topics</button>
+            {!wide && openLeft > 0 && <ChatTimer ms={openLeft} className="ml-auto" />}
+          </div>
+          <div className="mb-2" style={{ position: 'relative' }}>
+            {wide && openLeft > 0 && (
+              <ChatTimer ms={openLeft} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)' }} />
+            )}
+            {/* Side padding on desktop keeps a long title clear of the timer and still centred */}
+            <h1 className="text-center h3 mb-0" style={{ ...font, padding: wide ? '0 5.5rem' : undefined }} title={current ?? undefined}>
+              {current ? <>
+                <small className="d-block text-muted" style={{ fontSize: '.75rem', letterSpacing: '.12em', textTransform: 'uppercase' }}>
+                  Chatting about
+                </small>
+                {/* Two lines at most; the full name shows on hover */}
+                <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', overflowWrap: 'anywhere' }}>
+                  {current}
+                </span>
+              </> : 'Select a topic to begin chatting'}
+            </h1>
+          </div>
           <hr className="w-100 mt-1" />
           <div className="flex-grow-1" style={{ ...font, minHeight: 0, overflowY: 'auto', wordBreak: 'break-word' }}>
             {visible.map(message => (
