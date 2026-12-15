@@ -16,6 +16,7 @@ const button: CSSProperties = { ...font, backgroundColor: '#FF7F50', border: '2p
 const KEEP_NAME_MS = 4 * 60 * 1000
 // Wide enough to show the list beside the chat
 const WIDE = '(min-width: 950px)'
+const RIGHT_MIN_HEIGHT = 460 // px of window height below which the chat side scrolls
 
 // Same name, same colour
 // Chats this browser has posted in, by topic and run, with the newest message it has seen there.
@@ -263,7 +264,8 @@ export default function App() {
 
   return (
     <div className="d-flex flex-wrap" style={{ height: '100vh', maxHeight: '100dvh', overflow: 'hidden', backgroundColor: '#FDB694' }}>
-      <div className={`${wide || !current ? 'd-flex' : 'd-none'} flex-column align-items-center p-3`} style={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', overflowY: 'auto' }}>
+      <OverlayScroll className="d-flex flex-column align-items-center p-3" outerClassName={wide || !current ? '' : 'd-none'}
+        outerStyle={{ flex: '1 1 340px', height: '100vh', maxHeight: '100dvh', minHeight: 0, ...(wide || !current ? {} : { display: 'none' }) }}>
         <img src={logo} alt="AnyChat" style={{ width: '60%', maxWidth: 320 }} />
         {editingName ? (
           <form className="mt-3 w-100" onSubmit={chooseName}
@@ -337,9 +339,12 @@ export default function App() {
             </p>
           )}
         </OverlayScroll>
-      </div>
+      </OverlayScroll>
 
-      <div className={`${wide || current ? 'd-flex' : 'd-none'} flex-column p-3`} style={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh' }}>
+      {/* Below RIGHT_MIN_HEIGHT the chat side stops shrinking and scrolls instead */}
+      <OverlayScroll outerClassName={wide || current ? '' : 'd-none'}
+        outerStyle={{ flex: '1 1 420px', height: '100vh', maxHeight: '100dvh', minHeight: 0, ...(wide || current ? {} : { display: 'none' }) }}>
+      <div className="d-flex flex-column p-3" style={{ height: '100%', minHeight: RIGHT_MIN_HEIGHT, boxSizing: 'border-box' }}>
         <div className="rounded-lg d-flex flex-column flex-grow-1 p-3" style={{ ...panel, minHeight: 0 }}>
           {/* On a phone the timer shares the back button's row; on desktop it sits level with the title */}
           {!wide && (
@@ -396,6 +401,7 @@ export default function App() {
           <button className="btn" style={button} type="submit" disabled={!current || !name}>Send</button>
         </form>
       </div>
+      </OverlayScroll>
     </div>
   )
 }
