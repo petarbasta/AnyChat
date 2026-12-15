@@ -6,7 +6,9 @@ const HIDE_AFTER_MS = 900
 
 // A scrolling box whose thumb floats over the content while you scroll or hover. It starts below the
 // sticky <thead>, so it only runs alongside the rows.
-export default function OverlayScroll({ style, children }: { style?: CSSProperties, children: ReactNode }) {
+export default function OverlayScroll({ style, className, outerClassName = 'w-100', outerStyle, children }: {
+  style?: CSSProperties, className?: string, outerClassName?: string, outerStyle?: CSSProperties, children: ReactNode
+}) {
   const area = useRef<HTMLDivElement>(null)
   const [thumb, setThumb] = useState({ top: 0, height: 0 })
   const [shown, setShown] = useState(false)
@@ -15,7 +17,7 @@ export default function OverlayScroll({ style, children }: { style?: CSSProperti
 
   // Where the thumb goes: the track runs from just under the header to just above the bottom
   function geometry(el: HTMLDivElement) {
-    const trackTop = el.clientTop + (el.querySelector('thead')?.offsetHeight ?? 0) + GAP
+    const trackTop = el.clientTop + (el.querySelector<HTMLElement>(':scope > table > thead')?.offsetHeight ?? 0) + GAP
     const track = el.clientTop + el.clientHeight - GAP - trackTop
     const overflow = el.scrollHeight - el.clientHeight
     const height = Math.max(36, track * el.clientHeight / el.scrollHeight)
@@ -40,9 +42,13 @@ export default function OverlayScroll({ style, children }: { style?: CSSProperti
     const el = area.current!
     const watcher = new ResizeObserver(measure)
     watcher.observe(el)
-    if (el.firstElementChild) watcher.observe(el.firstElementChild)
+    const watchChildren = () => { for (const child of Array.from(el.children)) watcher.observe(child) }
+    watchChildren()
+    // Children come and go (e.g. the username form), so re-watch and re-measure when they change
+    const mutations = new MutationObserver(() => { watchChildren(); measure() })
+    mutations.observe(el, { childList: true, subtree: true })
     measure()
-    return () => { watcher.disconnect(); clearTimeout(hideTimer.current) }
+    return () => { watcher.disconnect(); mutations.disconnect(); clearTimeout(hideTimer.current) }
   }, [])
 
   function startDrag(event: PointerEvent<HTMLDivElement>) {
@@ -63,9 +69,9 @@ export default function OverlayScroll({ style, children }: { style?: CSSProperti
   }
 
   return (
-    <div className="w-100" style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 160, minWidth: 0 }}
+    <div className={outerClassName} style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minHeight: 160, minWidth: 0, ...outerStyle }}
       onMouseEnter={() => { clearTimeout(hideTimer.current); setShown(true) }} onMouseLeave={flash}>
-      <div ref={area} className="overlay-scroll-area" style={{ flex: 1, minWidth: 0, overflowY: 'auto', ...style }}
+      <div ref={area} className={`overlay-scroll-area ${className ?? ''}`} style={{ flex: 1, minWidth: 0, overflowY: 'auto', ...style }}
         onScroll={() => { measure(); flash() }}>
         {children}
       </div>
