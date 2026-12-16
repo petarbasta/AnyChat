@@ -118,12 +118,19 @@ if (-not $port) {
     $port = 5180
     while ((Get-Listeners $port) -or -not (Test-ForwardFree $port)) { $port++ }
     if ($port -ne 5180) { Write-Output "Port 5180 is taken by something else, so using $port." }
-    if (-not (Test-Path "$root\frontend\node_modules")) {
-        Write-Output 'Installing dependencies.'
-        npm --prefix "$root\frontend" ci --silent
+    # Worktrees sit inside the main checkout, so they can use its dependencies without a copy or a link.
+    # One whose lockfile differs gets its own install instead.
+    $install = $root
+    if (-not (Test-Path "$root\node_modules\vite") -and
+        (Get-Content "$root\package-lock.json" -Raw) -eq (Get-Content "$main\package-lock.json" -Raw -ErrorAction SilentlyContinue)) {
+        $install = $main
+    }
+    if (-not (Test-Path "$install\node_modules\vite")) {
+        Write-Output "Installing dependencies in $install."
+        npm --prefix "$install" ci --silent
         if ($LASTEXITCODE) { Fail 'npm ci failed' }
     }
-    Start-Process cmd -WindowStyle Hidden -WorkingDirectory $root -ArgumentList "/c npm --prefix frontend run dev -- --host 127.0.0.1 --port $port --strictPort > `"$temp\vite.log`" 2>&1"
+    Start-Process cmd -WindowStyle Hidden -WorkingDirectory $root -ArgumentList "/c node `"$install\node_modules\vite\bin\vite.js`" `"$root\.`" --host 127.0.0.1 --port $port --strictPort > `"$temp\vite.log`" 2>&1"
 }
 
 # Wait for all three ports

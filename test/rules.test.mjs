@@ -10,7 +10,7 @@ import {
 const [emulatorHost, emulatorPort] = (process.env.FIRESTORE_EMULATOR_HOST ?? '127.0.0.1:8080').split(':')
 const env = await initializeTestEnvironment({
   projectId: 'demo-anychat',
-  firestore: { host: emulatorHost, port: Number(emulatorPort), rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
+  firestore: { host: emulatorHost, port: Number(emulatorPort), rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
 })
 beforeEach(() => env.clearFirestore())
 after(() => env.cleanup())

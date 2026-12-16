@@ -4,8 +4,8 @@
     "indexes": "firestore.indexes.json"
   },
   "hosting": {
-    "public": "frontend/dist",
-    "predeploy": "npm --prefix frontend run build"
+    "public": "dist",
+    "predeploy": "npm run build"
   },
   "emulators": {
     "firestore": {
