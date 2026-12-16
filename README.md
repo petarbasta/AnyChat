@@ -12,14 +12,16 @@ https://www.youtube.com/watch?v=DdfomUNeLIk
 
 ## Development
 
-The site is in `frontend/` (React + Vite) and stores chats in Firestore, protected by `firestore.rules`.
+The site (React + Vite, source in `src/`) and stores chats in Firestore, protected by `firestore.rules`.
 `backend/` holds the original hackathon WebSocket server and is no longer used.
 
-You need Node, Java and a recent Firebase CLI (use `npx firebase-tools@latest` if yours is old; the sign-in emulator needs a new one). Run `npm install` in `frontend/`, then:
+You need Node, Java and a recent Firebase CLI (use `npx firebase-tools@latest` if yours is old; the sign-in emulator needs a new one). Run `npm install` in the project root, then:
 
 - Database: `firebase emulators:start --only firestore,auth --project demo-anychat`
-- Website: `npm --prefix frontend run dev`
-- Rules tests: `firebase emulators:exec --only firestore --project demo-anychat "npm --prefix frontend run test:rules"`
+- Website: `npm run dev`
+- Rules tests: `firebase emulators:exec --only firestore --project demo-anychat "npm run test:rules"`
+
+Git worktrees under `.claude/worktrees/` use the main checkout's `node_modules`; one whose `package-lock.json` differs needs its own `npm ci`.
 
 On Windows, if the emulator fails with "Unable to establish loopback connection", first run
 `$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=C:/nonexistent"`.
