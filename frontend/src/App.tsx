@@ -84,6 +84,7 @@ export default function App() {
   const [nameSave, setNameSave] = useState<'idle' | 'saving'>('idle') // feedback on the username check button
   const [search, setSearch] = useState('')
   const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false) // a message is on its way to the server
   const [error, setError] = useState('')
   const [, setTick] = useState(0)
   const bottom = useRef<HTMLDivElement>(null)
@@ -242,9 +243,10 @@ export default function App() {
   async function send(event: FormEvent) {
     event.preventDefault()
     const text = draft.trim()
-    if (!backend || !current || !text || !name) return
+    if (!backend || !current || !text || !name || sending) return
     setError('')
     setDraft('')
+    setSending(true)
     try {
       // Only if the page was asleep long enough that the name could have lapsed
       if (Date.now() - lastClaim.current > KEEP_NAME_MS) await holdName(name)
@@ -257,8 +259,10 @@ export default function App() {
       }
       noteStart(current, start)
     } catch (e) {
-      setDraft(text)
+      setDraft(typed => typed || text) // keep anything typed since
       fail(e)
+    } finally {
+      setSending(false)
     }
   }
 
@@ -398,7 +402,8 @@ export default function App() {
                 e.currentTarget.form!.requestSubmit()
               }
             }} />
-          <button className="btn" style={button} type="submit" disabled={!current || !name}>Send</button>
+          <button className={`btn send-btn ${sending ? 'saving' : ''}`} style={button} type="submit" aria-busy={sending}
+            disabled={!current || !name}>Send</button>
         </form>
       </div>
       </OverlayScroll>
